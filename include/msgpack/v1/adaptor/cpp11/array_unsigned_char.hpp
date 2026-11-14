@@ -83,7 +83,7 @@ struct object_with_zone<std::array<unsigned char, N>> {
         char* ptr = static_cast<char*>(o.zone.allocate_align(size, MSGPACK_ZONE_ALIGNOF(char)));
         o.via.bin.ptr = ptr;
         o.via.bin.size = size;
-        std::memcpy(ptr, v.data(), size);
+        if (size != 0) { std::memcpy(ptr, v.data(), size); }
     }
 };
 
