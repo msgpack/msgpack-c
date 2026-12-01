@@ -48,7 +48,7 @@ struct convert<std::optional<T> > {
         else {
             T t;
             msgpack::adaptor::convert<T>()(o, t);
-            v = t;
+            v = std::move(t);
         }
         return o;
     }

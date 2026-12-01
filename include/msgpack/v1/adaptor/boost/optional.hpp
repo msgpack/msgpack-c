@@ -15,6 +15,8 @@
 #include "msgpack/object.hpp"
 #include "msgpack/adaptor/check_container_size.hpp"
 
+#include <utility>
+
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"
@@ -63,7 +65,11 @@ struct convert<boost::optional<T> > {
         else {
             T t;
             msgpack::adaptor::convert<T>()(o, t);
+#if !defined (MSGPACK_USE_CPP03)
+            v = std::move(t);
+#else  // !defined (MSGPACK_USE_CPP03)
             v = t;
+#endif // !defined (MSGPACK_USE_CPP03)
         }
         return o;
     }
