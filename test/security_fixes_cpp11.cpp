@@ -5,6 +5,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -207,4 +208,66 @@ BOOST_AUTO_TEST_CASE(v1_unpacker_reference_path_limit)
     u.buffer_consumed(sb.size());
     msgpack::object_handle oh;
     BOOST_CHECK_THROW(u.next(oh), msgpack::str_size_overflow);
+}
+
+// D1: v4raw_ref relational operators must not hand memcmp a null pointer.
+// An empty fixstr decodes to via.str.ptr == MSGPACK_NULLPTR, so comparing two
+// such refs called memcmp(NULL, NULL, 0); operator== was already guarded.
+BOOST_AUTO_TEST_CASE(v4raw_ref_empty_compare)
+{
+    msgpack::object_handle oh1 = msgpack::unpack("\xa0", 1); // empty fixstr
+    msgpack::object_handle oh2 = msgpack::unpack("\xa0", 1);
+    BOOST_CHECK(oh1.get().via.str.size == 0);
+
+    msgpack::type::v4raw_ref a = oh1.get().as<msgpack::type::v4raw_ref>();
+    msgpack::type::v4raw_ref b = oh2.get().as<msgpack::type::v4raw_ref>();
+    BOOST_CHECK(a == b);
+    BOOST_CHECK(!(a != b));
+    BOOST_CHECK(!(a < b));
+    BOOST_CHECK(!(a > b));
+}
+
+// D2: converting a zero-length str or bin into a fixed-size destination must
+// not hand memcpy a null source. The v1 unpacker reports an empty str or bin
+// as a null pointer, as does an object built by hand.
+BOOST_AUTO_TEST_CASE(carray_empty_payload_null_ptr)
+{
+    msgpack::object str_obj;
+    str_obj.type = msgpack::type::STR;
+    str_obj.via.str.ptr = MSGPACK_NULLPTR;
+    str_obj.via.str.size = 0;
+
+    msgpack::object bin_obj;
+    bin_obj.type = msgpack::type::BIN;
+    bin_obj.via.bin.ptr = MSGPACK_NULLPTR;
+    bin_obj.via.bin.size = 0;
+
+    char c[4] = {'a', 'b', 'c', 'd'};
+    str_obj.convert(c);
+    BOOST_CHECK_EQUAL(c[0], '\0');
+    bin_obj.convert(c);
+
+    unsigned char u[4] = {1, 2, 3, 4};
+    str_obj.convert(u);
+    BOOST_CHECK_EQUAL(u[0], '\0');
+    bin_obj.convert(u);
+
+    std::array<char, 4> ac;
+    ac.fill('x');
+    str_obj.convert(ac);
+    bin_obj.convert(ac);
+    BOOST_CHECK_EQUAL(ac[0], 'x');
+
+    std::array<unsigned char, 4> au;
+    au.fill(1);
+    str_obj.convert(au);
+    bin_obj.convert(au);
+    BOOST_CHECK_EQUAL(au[0], 1);
+
+#if MSGPACK_CPP_VERSION >= 201703
+    std::byte b[4] = {};
+    str_obj.convert(b);
+    BOOST_CHECK(b[0] == std::byte{'\0'});
+    bin_obj.convert(b);
+#endif // MSGPACK_CPP_VERSION >= 201703
 }
