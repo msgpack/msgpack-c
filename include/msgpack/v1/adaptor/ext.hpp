@@ -119,12 +119,12 @@ class ext_ref {
 public:
     // ext_ref should be default constructible to support 'convert'.
     // A default constructed ext_ref object::m_ptr doesn't have the buffer to point to.
-    // In order to avoid nullptr checking branches, m_ptr points to m_size.
-    // So type() returns unspecified but valid value. It might be a zero because m_size
-    // is initialized as zero, but shouldn't assume that.
-    ext_ref() : m_ptr(static_cast<char*>(static_cast<void*>(&m_size))), m_size(0) {}
+    // In order to avoid nullptr checking branches, m_ptr points to a shared zero byte,
+    // so type() returns 0 and data() is a valid empty range. It must not point into
+    // the object itself: copies would keep referring to the original.
+    ext_ref() : m_ptr(empty_data()), m_size(0) {}
     ext_ref(const char* p, uint32_t s) :
-        m_ptr(s == 0 ? static_cast<char*>(static_cast<void*>(&m_size)) : p),
+        m_ptr(s == 0 ? empty_data() : p),
         m_size(s == 0 ? 0 : s - 1) {
         msgpack::detail::check_container_size_for_ext<sizeof(std::size_t)>(s);
     }
@@ -169,6 +169,11 @@ public:
     }
 
 private:
+    static const char* empty_data() {
+        static const char empty = 0;
+        return &empty;
+    }
+
     const char* m_ptr;
     uint32_t m_size;
     friend struct adaptor::object<msgpack::type::ext_ref>;
