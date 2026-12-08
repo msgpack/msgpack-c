@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -270,4 +271,32 @@ BOOST_AUTO_TEST_CASE(carray_empty_payload_null_ptr)
     BOOST_CHECK(b[0] == std::byte{'\0'});
     bin_obj.convert(b);
 #endif // MSGPACK_CPP_VERSION >= 201703
+}
+
+// D3: copying an empty ext_ref must not leave the copy pointing into the
+// source object. m_ptr used to alias the source's own m_size, so the copy
+// read freed memory once the source was gone.
+BOOST_AUTO_TEST_CASE(ext_ref_empty_copy_does_not_alias_source)
+{
+    alignas(msgpack::type::ext_ref) unsigned char storage[sizeof(msgpack::type::ext_ref)];
+    msgpack::type::ext_ref* src = new (storage) msgpack::type::ext_ref();
+    msgpack::type::ext_ref copied(*src);
+    msgpack::type::ext_ref assigned;
+    assigned = *src;
+    src->~ext_ref();
+    std::memset(storage, 0x7f, sizeof(storage));
+
+    msgpack::type::ext_ref empty;
+    BOOST_CHECK_EQUAL(copied.size(), 0u);
+    BOOST_CHECK_EQUAL(copied.type(), 0);
+    BOOST_CHECK(copied == empty);
+    BOOST_CHECK_EQUAL(assigned.size(), 0u);
+    BOOST_CHECK_EQUAL(assigned.type(), 0);
+    BOOST_CHECK(assigned == empty);
+
+    std::vector<msgpack::type::ext_ref> v;
+    v.push_back(msgpack::type::ext_ref());
+    v.push_back(msgpack::type::ext_ref());
+    BOOST_CHECK(v[0] == empty);
+    BOOST_CHECK(v[1] == empty);
 }
