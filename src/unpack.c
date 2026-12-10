@@ -573,7 +573,11 @@ msgpack_zone* msgpack_unpacker_release_zone(msgpack_unpacker* mpac)
 
 void msgpack_unpacker_reset_zone(msgpack_unpacker* mpac)
 {
-    msgpack_zone_clear(mpac->z);
+    /* The zone is allocated lazily, only once an ARRAY, MAP, STR, BIN or EXT
+     * shows up, and msgpack_unpacker_release_zone() parks it back at NULL. */
+    if(mpac->z != NULL) {
+        msgpack_zone_clear(mpac->z);
+    }
 }
 
 bool msgpack_unpacker_flush_zone(msgpack_unpacker* mpac)

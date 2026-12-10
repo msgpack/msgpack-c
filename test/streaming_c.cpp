@@ -243,3 +243,43 @@ TEST(streaming, reserve_buffer_overflow_not_rewound)
     msgpack_sbuffer_destroy(&sbuf);
     msgpack_unpacker_destroy(&mpac);
 }
+
+TEST(streaming, reset_zone_with_lazy_zone)
+{
+    msgpack_sbuffer sbuf;
+    msgpack_sbuffer_init(&sbuf);
+    msgpack_packer pk;
+    msgpack_packer_init(&pk, &sbuf, msgpack_sbuffer_write);
+    // a scalar needs no zone, a str forces one
+    EXPECT_EQ(0, msgpack_pack_int(&pk, 1));
+    EXPECT_EQ(0, msgpack_pack_str(&pk, 3));
+    EXPECT_EQ(0, msgpack_pack_str_body(&pk, "str", 3));
+
+    msgpack_unpacker mpac;
+    ASSERT_TRUE(msgpack_unpacker_init(&mpac, 64));
+
+    // the zone is allocated lazily, so there is nothing to clear yet
+    msgpack_unpacker_reset_zone(&mpac);
+
+    ASSERT_TRUE(msgpack_unpacker_reserve_buffer(&mpac, sbuf.size));
+    memcpy(msgpack_unpacker_buffer(&mpac), sbuf.data, sbuf.size);
+    msgpack_unpacker_buffer_consumed(&mpac, sbuf.size);
+
+    // a scalar-only message still leaves the zone unallocated
+    ASSERT_EQ(1, msgpack_unpacker_execute(&mpac));
+    EXPECT_EQ(static_cast<uint64_t>(1), msgpack_unpacker_data(&mpac).via.u64);
+    msgpack_unpacker_reset_zone(&mpac);
+    msgpack_unpacker_reset(&mpac);
+
+    // the str allocates one, and releasing it puts the member back at NULL
+    ASSERT_EQ(1, msgpack_unpacker_execute(&mpac));
+    EXPECT_EQ(MSGPACK_OBJECT_STR, msgpack_unpacker_data(&mpac).type);
+    msgpack_zone* z = msgpack_unpacker_release_zone(&mpac);
+    ASSERT_TRUE(z != NULL);
+    msgpack_zone_free(z);
+    msgpack_unpacker_reset_zone(&mpac);
+    msgpack_unpacker_reset(&mpac);
+
+    msgpack_unpacker_destroy(&mpac);
+    msgpack_sbuffer_destroy(&sbuf);
+}
