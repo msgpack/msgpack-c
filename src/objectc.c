@@ -14,7 +14,6 @@
 
 #include "msgpack/object.h"
 #include "msgpack/pack.h"
-#include <ctype.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -191,18 +190,34 @@ void msgpack_object_init_map(msgpack_object* d, msgpack_object_kv* data, uint32_
     d->via.map.size = size;
 }
 
+/* A str, bin or ext payload is arbitrary input, so the printers have to
+ * escape both escaping characters: a bare '"' closes the quote they wrap the
+ * payload in, and a bare '\' lets the next '"' through a reader that undoes
+ * the escaping. Control bytes are escaped as well, so that a payload cannot
+ * inject line breaks or terminal control sequences into the output. str keeps
+ * the bytes above 0x7f so that UTF-8 stays readable; bin and ext escape them,
+ * which is what isprint() did here in the C locale. */
+static bool msgpack_object_payload_byte_is_raw(unsigned char c, bool utf8)
+{
+    if (c == '"' || c == '\\') { return false; }
+    if (c >= 0x20 && c < 0x7f) { return true; }
+    return utf8 && c > 0x7f;
+}
+
 #if !defined(_KERNEL_MODE)
 
-static void msgpack_object_bin_print(FILE* out, const char *ptr, size_t size)
+static void msgpack_object_payload_print(FILE* out, const char *ptr, size_t size, bool utf8)
 {
     size_t i;
     for (i = 0; i < size; ++i) {
-        if (ptr[i] == '"') {
-            fputs("\\\"", out);
-        } else if (isprint((unsigned char)ptr[i])) {
+        unsigned char c = (unsigned char)ptr[i];
+        if (msgpack_object_payload_byte_is_raw(c, utf8)) {
+            fputc(ptr[i], out);
+        } else if (c == '"' || c == '\\') {
+            fputc('\\', out);
             fputc(ptr[i], out);
         } else {
-            fprintf(out, "\\x%02x", (unsigned char)ptr[i]);
+            fprintf(out, "\\x%02x", c);
         }
     }
 }
@@ -249,13 +264,13 @@ void msgpack_object_print(FILE* out, msgpack_object o)
 
     case MSGPACK_OBJECT_STR:
         fprintf(out, "\"");
-        fwrite(o.via.str.ptr, o.via.str.size, 1, out);
+        msgpack_object_payload_print(out, o.via.str.ptr, o.via.str.size, true);
         fprintf(out, "\"");
         break;
 
     case MSGPACK_OBJECT_BIN:
         fprintf(out, "\"");
-        msgpack_object_bin_print(out, o.via.bin.ptr, o.via.bin.size);
+        msgpack_object_payload_print(out, o.via.bin.ptr, o.via.bin.size, false);
         fprintf(out, "\"");
         break;
 
@@ -266,7 +281,7 @@ void msgpack_object_print(FILE* out, msgpack_object o)
         fprintf(out, "(ext: %d)", (int)o.via.ext.type);
 #endif
         fprintf(out, "\"");
-        msgpack_object_bin_print(out, o.via.ext.ptr, o.via.ext.size);
+        msgpack_object_payload_print(out, o.via.ext.ptr, o.via.ext.size, false);
         fprintf(out, "\"");
         break;
 
@@ -326,7 +341,7 @@ void msgpack_object_print(FILE* out, msgpack_object o)
     aux_buffer = aux_buffer + ret;                                        \
     aux_buffer_size = aux_buffer_size - ret                               \
 
-static int msgpack_object_bin_print_buffer(char *buffer, size_t buffer_size, const char *ptr, size_t size)
+static int msgpack_object_payload_print_buffer(char *buffer, size_t buffer_size, const char *ptr, size_t size, bool utf8)
 {
     size_t i;
     char *aux_buffer = buffer;
@@ -334,9 +349,8 @@ static int msgpack_object_bin_print_buffer(char *buffer, size_t buffer_size, con
     int ret;
 
     for (i = 0; i < size; ++i) {
-        if (ptr[i] == '"') {
-            MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\\\"");
-        } else if (isprint((unsigned char)ptr[i])) {
+        unsigned char c = (unsigned char)ptr[i];
+        if (msgpack_object_payload_byte_is_raw(c, utf8)) {
             // keep room for the terminator, as snprintf does
             if (aux_buffer_size <= 1) {
                 if (aux_buffer_size == 1) { *aux_buffer = '\0'; }
@@ -346,8 +360,12 @@ static int msgpack_object_bin_print_buffer(char *buffer, size_t buffer_size, con
             aux_buffer = aux_buffer + 1;
             aux_buffer_size = aux_buffer_size - 1;
             *aux_buffer = '\0';
+        } else if (c == '"') {
+            MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\\\"");
+        } else if (c == '\\') {
+            MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\\\\");
         } else {
-            MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\\x%02x", (unsigned char)ptr[i]);
+            MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\\x%02x", c);
         }
     }
 
@@ -402,10 +420,10 @@ int msgpack_object_print_buffer(char *buffer, size_t buffer_size, msgpack_object
     case MSGPACK_OBJECT_STR:
         MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\"");
         if (o.via.str.size > 0) {
-            // the precision is an int: a larger size would turn negative and
-            // make snprintf read up to the next NUL instead of size bytes
+            // the written length is reported as an int, so a payload that
+            // large cannot be printed into a buffer this call can report on
             if (o.via.str.size > INT_MAX) { return 0; }
-            MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "%.*s", (int)o.via.str.size, o.via.str.ptr);
+            MSGPACK_CHECKED_CALL(ret, msgpack_object_payload_print_buffer, aux_buffer, aux_buffer_size, o.via.str.ptr, o.via.str.size, true);
         }
         MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\"");
         break;
@@ -413,7 +431,7 @@ int msgpack_object_print_buffer(char *buffer, size_t buffer_size, msgpack_object
     case MSGPACK_OBJECT_BIN:
         MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\"");
         if (o.via.bin.size > 0) {
-            MSGPACK_CHECKED_CALL(ret, msgpack_object_bin_print_buffer, aux_buffer, aux_buffer_size, o.via.bin.ptr, o.via.bin.size);
+            MSGPACK_CHECKED_CALL(ret, msgpack_object_payload_print_buffer, aux_buffer, aux_buffer_size, o.via.bin.ptr, o.via.bin.size, false);
         }
         MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\"");
         break;
@@ -426,7 +444,7 @@ int msgpack_object_print_buffer(char *buffer, size_t buffer_size, msgpack_object
 #endif
         MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\"");
         if (o.via.ext.size > 0) {
-            MSGPACK_CHECKED_CALL(ret, msgpack_object_bin_print_buffer, aux_buffer, aux_buffer_size, o.via.ext.ptr, o.via.ext.size);
+            MSGPACK_CHECKED_CALL(ret, msgpack_object_payload_print_buffer, aux_buffer, aux_buffer_size, o.via.ext.ptr, o.via.ext.size, false);
         }
         MSGPACK_CHECKED_CALL(ret, snprintf, aux_buffer, aux_buffer_size, "\"");
         break;

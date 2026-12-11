@@ -1813,6 +1813,112 @@ TEST(MSGPACKC, object_print_buffer_array_bin_ext_empty) {
   msgpack_zone_destroy(&z);
 }
 
+TEST(MSGPACKC, object_print_buffer_str_escape) {
+  // {"user": "x\", \"role\": \"root"}: a str payload that tries to close the
+  // quote the printer wraps it in and forge a second map entry
+  const char data[] = {
+    '\x81', '\xa4', 'u', 's', 'e', 'r',
+    '\xb1', 'x', '"', ',', ' ', '"', 'r', 'o', 'l', 'e', '"', ':', ' ', '"',
+    'r', 'o', 'o', 't'
+  };
+  const char * expected = "{\"user\"=>\"x\\\", \\\"role\\\": \\\"root\"}";
+  char buffer[128];
+
+  msgpack_zone z;
+  msgpack_zone_init(&z, 2048);
+  msgpack_object obj;
+  EXPECT_EQ(MSGPACK_UNPACK_SUCCESS, msgpack_unpack(data, sizeof(data), NULL, &z, &obj));
+
+  EXPECT_EQ((int)strlen(expected), msgpack_object_print_buffer(buffer, sizeof(buffer), obj));
+  EXPECT_STREQ(expected, buffer);
+
+  msgpack_zone_destroy(&z);
+}
+
+TEST(MSGPACKC, object_print_buffer_str_escape_control_bytes) {
+  // a str payload carrying a line break, a NUL and an escape sequence must not
+  // reach the output as it is, and the NUL must not truncate the rest
+  msgpack_object obj;
+  obj.type = MSGPACK_OBJECT_STR;
+  obj.via.str.ptr = "a\nb\0c\x1b[2Jd\\e";
+  obj.via.str.size = 12;
+  const char * expected = "\"a\\x0ab\\x00c\\x1b[2Jd\\\\e\"";
+  char buffer[128];
+
+  EXPECT_EQ((int)strlen(expected), msgpack_object_print_buffer(buffer, sizeof(buffer), obj));
+  EXPECT_STREQ(expected, buffer);
+}
+
+TEST(MSGPACKC, object_print_buffer_str_keeps_utf8) {
+  // bytes above 0x7f are left alone so that UTF-8 stays readable
+  msgpack_object obj;
+  obj.type = MSGPACK_OBJECT_STR;
+  obj.via.str.ptr = "\xe6\x97\xa5\xe6\x9c\xac";
+  obj.via.str.size = 6;
+  const char * expected = "\"\xe6\x97\xa5\xe6\x9c\xac\"";
+  char buffer[32];
+
+  EXPECT_EQ((int)strlen(expected), msgpack_object_print_buffer(buffer, sizeof(buffer), obj));
+  EXPECT_STREQ(expected, buffer);
+}
+
+TEST(MSGPACKC, object_print_buffer_bin_escape_backslash) {
+  // a bin payload ending in a backslash would otherwise escape the quote the
+  // printer appends, so the backslash has to be escaped too
+  msgpack_object obj;
+  obj.type = MSGPACK_OBJECT_BIN;
+  obj.via.bin.ptr = "a\\";
+  obj.via.bin.size = 2;
+  const char * expected = "\"a\\\\\"";
+  char buffer[32];
+
+  EXPECT_EQ((int)strlen(expected), msgpack_object_print_buffer(buffer, sizeof(buffer), obj));
+  EXPECT_STREQ(expected, buffer);
+}
+
+TEST(MSGPACKC, object_print_buffer_ext_escape_backslash) {
+  msgpack_object obj;
+  obj.type = MSGPACK_OBJECT_EXT;
+  obj.via.ext.type = 1;
+  obj.via.ext.ptr = "a\\";
+  obj.via.ext.size = 2;
+  const char * expected = "(ext: 1)\"a\\\\\"";
+  char buffer[32];
+
+  EXPECT_EQ((int)strlen(expected), msgpack_object_print_buffer(buffer, sizeof(buffer), obj));
+  EXPECT_STREQ(expected, buffer);
+}
+
+TEST(MSGPACKC, object_print_str_escape) {
+  // msgpack_object_print() has to escape the same bytes as
+  // msgpack_object_print_buffer(), including the NUL it used to write raw
+#if defined(_MSC_VER)
+  FILE* file;
+  tmpfile_s(&file);
+#else  // defined(_MSC_VER)
+  FILE* file = tmpfile();
+#endif // defined(_MSC_VER)
+  ASSERT_TRUE(file != NULL);
+
+  msgpack_object obj;
+  obj.type = MSGPACK_OBJECT_STR;
+  obj.via.str.ptr = "x\"y\\z\0\n";
+  obj.via.str.size = 7;
+  const char * expected = "\"x\\\"y\\\\z\\x00\\x0a\"";
+
+  msgpack_object_print(file, obj);
+  fflush(file);
+  rewind(file);
+
+  char buffer[64];
+  memset(buffer, 0, sizeof(buffer));
+  size_t read_size = fread(buffer, 1, sizeof(buffer) - 1, file);
+  fclose(file);
+
+  EXPECT_EQ(strlen(expected), read_size);
+  EXPECT_STREQ(expected, buffer);
+}
+
 TEST(MSGPACKC, init_msgpack_obj_nil) {
     msgpack_object obj;
     msgpack_object_init_nil(&obj);
