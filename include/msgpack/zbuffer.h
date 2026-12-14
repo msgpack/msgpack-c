@@ -166,6 +166,13 @@ static inline int msgpack_zbuffer_write(void* data, const char* buf, size_t len)
 
 static inline char* msgpack_zbuffer_flush(msgpack_zbuffer* zbuf)
 {
+    /* no data has been written since init or release_buffer, so there is
+     * no output buffer yet: deflate() rejects a NULL next_out with
+     * Z_STREAM_ERROR, even to finish an empty stream */
+    if(zbuf->stream.next_out == NULL && !msgpack_zbuffer_expand(zbuf)) {
+        return NULL;
+    }
+
     while(true) {
         switch(deflate(&zbuf->stream, Z_FINISH)) {
         case Z_STREAM_END:
