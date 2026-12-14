@@ -854,6 +854,116 @@ TEST(MSGPACKC, timestamp_nsec_out_of_range)
     msgpack_zone_destroy(&z);
 }
 
+TEST(MSGPACKC, pack_timestamp_nsec_out_of_range)
+{
+    const int64_t sec_ts96_min = static_cast<int64_t>(1) << 34;
+    const msgpack_timestamp invalid[] = {
+        { 0, 1000000000u },
+        // 2^30 would wrap to 0 when shifted left by 34 in the timestamp 64 path
+        { 0, 0x40000000u },
+        { 42, 0x40000005u },
+        { sec_ts96_min, 1000000000u },
+        { -1, 0xffffffffu }
+    };
+
+    msgpack_sbuffer sbuf;
+    msgpack_sbuffer_init(&sbuf);
+    msgpack_packer pk;
+    msgpack_packer_init(&pk, &sbuf, msgpack_sbuffer_write);
+
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        EXPECT_EQ(-1, msgpack_pack_timestamp(&pk, &invalid[i]));
+    }
+    EXPECT_EQ(0u, sbuf.size);
+
+    // Valid boundaries across all three timestamp formats still round-trip.
+    const msgpack_timestamp valid[] = {
+        { 0, 0u },
+        { static_cast<int64_t>(0xffffffffu), 0u },
+        { 0, 999999999u },
+        { static_cast<int64_t>(1) << 32, 0u },
+        { sec_ts96_min - 1, 999999999u },
+        { sec_ts96_min, 0u },
+        { -1, 0u },
+        { -1, 999999999u }
+    };
+    const uint32_t expected_ext_size[] = { 4u, 4u, 8u, 8u, 8u, 12u, 12u, 12u };
+
+    for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); ++i) {
+        msgpack_sbuffer_clear(&sbuf);
+        EXPECT_EQ(0, msgpack_pack_timestamp(&pk, &valid[i]));
+
+        msgpack_zone z;
+        msgpack_zone_init(&z, 2048);
+        msgpack_object obj;
+        EXPECT_EQ(MSGPACK_UNPACK_SUCCESS,
+                  msgpack_unpack(sbuf.data, sbuf.size, NULL, &z, &obj));
+        EXPECT_EQ(MSGPACK_OBJECT_EXT, obj.type);
+        EXPECT_EQ(-1, obj.via.ext.type);
+        EXPECT_EQ(expected_ext_size[i], obj.via.ext.size);
+
+        msgpack_timestamp decoded;
+        EXPECT_TRUE(msgpack_object_to_timestamp(&obj, &decoded));
+        EXPECT_EQ(valid[i].tv_sec, decoded.tv_sec);
+        EXPECT_EQ(valid[i].tv_nsec, decoded.tv_nsec);
+        msgpack_zone_destroy(&z);
+    }
+
+    msgpack_sbuffer_destroy(&sbuf);
+}
+
+namespace {
+
+struct fail_on_call_sink {
+    int fail_call;
+    int fail_ret;
+    int calls;
+    size_t bytes_written;
+};
+
+int fail_on_call_write(void* data, const char* buf, size_t len)
+{
+    fail_on_call_sink* sink = static_cast<fail_on_call_sink*>(data);
+    (void)buf;
+    ++sink->calls;
+    if (sink->calls == sink->fail_call) {
+        return sink->fail_ret;
+    }
+    sink->bytes_written += len;
+    return 0;
+}
+
+} // namespace
+
+TEST(MSGPACKC, pack_timestamp_propagates_ext_error)
+{
+    const msgpack_timestamp cases[] = {
+        { 1, 0u },      // timestamp 32
+        { 1, 500u },    // timestamp 64
+        { -1, 500u }    // timestamp 96
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        // Header write (call 1) fails: must return error immediately without
+        // writing the payload on call 2.
+        fail_on_call_sink header_fail = { 1, -7, 0, 0 };
+        msgpack_packer pk;
+        msgpack_packer_init(&pk, &header_fail, fail_on_call_write);
+
+        EXPECT_EQ(-7, msgpack_pack_timestamp(&pk, &cases[i]));
+        EXPECT_EQ(1, header_fail.calls);
+        EXPECT_EQ(0u, header_fail.bytes_written);
+
+        // Payload write (call 2) fails: must propagate the payload error.
+        fail_on_call_sink body_fail = { 2, -9, 0, 0 };
+        msgpack_packer_init(&pk, &body_fail, fail_on_call_write);
+
+        EXPECT_EQ(-9, msgpack_pack_timestamp(&pk, &cases[i]));
+        EXPECT_EQ(2, body_fail.calls);
+        EXPECT_GT(body_fail.bytes_written, 0u);
+    }
+}
+
 TEST(MSGPACKC, simple_buffer_array)
 {
     unsigned int array_size = 5;
