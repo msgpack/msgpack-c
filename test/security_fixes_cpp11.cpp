@@ -300,3 +300,18 @@ BOOST_AUTO_TEST_CASE(ext_ref_empty_copy_does_not_alias_source)
     BOOST_CHECK(v[0] == empty);
     BOOST_CHECK(v[1] == empty);
 }
+
+// D4: converting an empty array into a std::vector<bool> must clear the
+// destination. resize() sat inside the size > 0 branch, so a vector reused
+// across messages kept the elements decoded from the previous one.
+BOOST_AUTO_TEST_CASE(vector_bool_empty_array_clears_destination)
+{
+    msgpack::object_handle filled = msgpack::unpack("\x93\xc3\xc2\xc3", 4); // [true, false, true]
+    std::vector<bool> v;
+    filled.get().convert(v);
+    BOOST_CHECK_EQUAL(v.size(), 3ul);
+
+    msgpack::object_handle empty = msgpack::unpack("\x90", 1); // empty fixarray
+    empty.get().convert(v);
+    BOOST_CHECK(v.empty());
+}

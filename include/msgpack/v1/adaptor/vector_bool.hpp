@@ -28,8 +28,8 @@ template <typename Alloc>
 struct convert<std::vector<bool, Alloc> > {
     msgpack::object const& operator()(msgpack::object const& o, std::vector<bool, Alloc>& v) const {
         if (o.type != msgpack::type::ARRAY) { throw msgpack::type_error(); }
+        v.resize(o.via.array.size);
         if (o.via.array.size > 0) {
-            v.resize(o.via.array.size);
             msgpack::object* p = o.via.array.ptr;
             for (typename std::vector<bool, Alloc>::iterator it = v.begin(), end = v.end();
                  it != end;
