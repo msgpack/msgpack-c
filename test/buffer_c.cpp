@@ -48,6 +48,35 @@ TEST(buffer, zbuffer_c_zero_init_size)
     msgpack_zbuffer_destroy(&zbuf);
 }
 
+TEST(buffer, zbuffer_c_flush_without_data)
+{
+    msgpack_zbuffer zbuf;
+    EXPECT_TRUE(msgpack_zbuffer_init(&zbuf, 1, MSGPACK_ZBUFFER_INIT_SIZE));
+
+    // nothing was packed: flush still has to finish an empty zlib stream
+    const char* data = msgpack_zbuffer_flush(&zbuf);
+    ASSERT_TRUE(data != NULL);
+
+    z_stream stream;
+    char out[1];
+    memset(&stream, 0, sizeof(stream));
+    ASSERT_EQ(Z_OK, inflateInit(&stream));
+    stream.next_in = (Bytef*)data;
+    stream.avail_in = (uInt)msgpack_zbuffer_size(&zbuf);
+    stream.next_out = (Bytef*)out;
+    stream.avail_out = (uInt)sizeof(out);
+    EXPECT_EQ(Z_STREAM_END, inflate(&stream, Z_FINISH));
+    EXPECT_EQ(0U, stream.total_out);
+    inflateEnd(&stream);
+
+    // same once the output buffer has been taken with release_buffer
+    free(msgpack_zbuffer_release_buffer(&zbuf));
+    EXPECT_TRUE(msgpack_zbuffer_reset(&zbuf));
+    EXPECT_TRUE(msgpack_zbuffer_flush(&zbuf) != NULL);
+
+    msgpack_zbuffer_destroy(&zbuf);
+}
+
 TEST(buffer, fbuffer_c)
 {
 #if defined(_MSC_VER)
