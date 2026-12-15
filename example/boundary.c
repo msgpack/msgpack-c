@@ -43,7 +43,7 @@ int main()
         { 0x100000000, 0 },
         { 0x3FFFFFFFF, 0 },
         { 0x400000000, 0 },
-        { INT64_MAX, UINT32_MAX }
+        { INT64_MAX, 999999999 }
     };
 
 #define check_sbuffer(b)                                     \
@@ -287,7 +287,7 @@ int main()
     msgpack_pack_timestamp(x, ts + 1); check_sbuffer(d7ff0000000100000000); /* d7 ff 00 00 00 01 00 00 00 00 */
     msgpack_pack_timestamp(x, ts + 2); check_sbuffer(d7ff00000003ffffffff); /* d7 ff 00 00 00 03 ff ff ff ff */
     msgpack_pack_timestamp(x, ts + 3); check_sbuffer(c70cff000000000000000400000000);   /* c7 0c ff 00 00 00 00 00 00 00 04 00 00 00 00 */
-    msgpack_pack_timestamp(x, ts + 4); check_sbuffer(c70cffffffffff7fffffffffffffff);   /* c7 0c ff ff ff ff ff 7f ff ff ff ff ff ff ff */
+    msgpack_pack_timestamp(x, ts + 4); check_sbuffer(c70cff3b9ac9ff7fffffffffffffff);   /* c7 0c ff 3b 9a c9 ff 7f ff ff ff ff ff ff ff */
 
     msgpack_sbuffer_destroy(&sbuf);
     msgpack_packer_free(x);
