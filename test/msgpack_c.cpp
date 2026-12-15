@@ -1836,13 +1836,14 @@ TEST(MSGPACKC, object_print_buffer_str_escape) {
 }
 
 TEST(MSGPACKC, object_print_buffer_str_escape_control_bytes) {
-  // a str payload carrying a line break, a NUL and an escape sequence must not
-  // reach the output as it is, and the NUL must not truncate the rest
+  // a str payload is escaped the way the C++ library prints an object: the
+  // short escape where there is one, \u00XX for the other control bytes and
+  // 0x7f, and no truncation at an embedded NUL
   msgpack_object obj;
   obj.type = MSGPACK_OBJECT_STR;
-  obj.via.str.ptr = "a\nb\0c\x1b[2Jd\\e";
-  obj.via.str.size = 12;
-  const char * expected = "\"a\\x0ab\\x00c\\x1b[2Jd\\\\e\"";
+  obj.via.str.ptr = "a\b\f\n\r\t/\\\0\x01\x1b[2J\x7f";
+  obj.via.str.size = 15;
+  const char * expected = "\"a\\b\\f\\n\\r\\t\\/\\\\\\u0000\\u0001\\u001b[2J\\u007f\"";
   char buffer[128];
 
   EXPECT_EQ((int)strlen(expected), msgpack_object_print_buffer(buffer, sizeof(buffer), obj));
@@ -1862,14 +1863,15 @@ TEST(MSGPACKC, object_print_buffer_str_keeps_utf8) {
   EXPECT_STREQ(expected, buffer);
 }
 
-TEST(MSGPACKC, object_print_buffer_bin_escape_backslash) {
+TEST(MSGPACKC, object_print_buffer_bin_escape) {
   // a bin payload ending in a backslash would otherwise escape the quote the
-  // printer appends, so the backslash has to be escaped too
+  // printer appends, so the backslash has to be escaped too; bin is a byte
+  // string, so the rest keeps the \xNN form rather than the str escaping
   msgpack_object obj;
   obj.type = MSGPACK_OBJECT_BIN;
-  obj.via.bin.ptr = "a\\";
-  obj.via.bin.size = 2;
-  const char * expected = "\"a\\\\\"";
+  obj.via.bin.ptr = "a\\\n\x7f\xe6";
+  obj.via.bin.size = 5;
+  const char * expected = "\"a\\\\\\x0a\\x7f\\xe6\"";
   char buffer[32];
 
   EXPECT_EQ((int)strlen(expected), msgpack_object_print_buffer(buffer, sizeof(buffer), obj));
@@ -1904,7 +1906,7 @@ TEST(MSGPACKC, object_print_str_escape) {
   obj.type = MSGPACK_OBJECT_STR;
   obj.via.str.ptr = "x\"y\\z\0\n";
   obj.via.str.size = 7;
-  const char * expected = "\"x\\\"y\\\\z\\x00\\x0a\"";
+  const char * expected = "\"x\\\"y\\\\z\\u0000\\n\"";
 
   msgpack_object_print(file, obj);
   fflush(file);
