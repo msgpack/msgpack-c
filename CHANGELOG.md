@@ -1,5 +1,24 @@
-# 2026-09-05 version 7.0.3
- * Fix ext32 unpacking of the maximum UINT32_MAX-byte payload. (#1185)
+# 2026-12-17 version 8.0.0
+  * Fix zbuffer flush of an empty stream in `msgpack_zbuffer_flush()` (#1245)
+  * Validate nanoseconds and propagate ext write errors in `msgpack_pack_timestamp()` (#1244)
+  * Fix `msgpack_unpacker_reset_zone()` with a lazily allocated zone (#1241)
+  * Reject out-of-range nanoseconds in `msgpack_object_to_timestamp()` (#1233)
+  * Fix str precision bound in `msgpack_object_print_buffer()` (#1228)
+  * Fix `msgpack_vrefbuffer_migrate()` destination capacity check and head chunk handling (#1200, #1226)
+  * Add optional compile-time array/map element limits `MSGPACK_UNPACK_ARRAY_LIMIT` and `MSGPACK_UNPACK_MAP_LIMIT` to unpacker (#1220)
+  * Fix fbuffer reporting failure for an empty write (#1210)
+  * Fix empty bin/ext printing and NUL termination of bin/ext output in `msgpack_object_print_buffer()` (#1196, #1209)
+  * Fix integer wraparound of chunk allocation in `msgpack_zone_init()` (#1206)
+  * Fix zbuffer handling of a zero init_size and sizes wider than zlib counters (#1205)
+  * Reject lengths over UINT32_MAX in `msgpack_pack_str/bin/ext/array/map()` (#1202)
+  * Fix pointer alignment on the expand path of `msgpack_zone_malloc()` (#1201)
+  * Fix integer wraparound in buffer growth size arithmetic of sbuffer, vrefbuffer and zone (#1191)
+  * Fix ext32 unpacking of the maximum UINT32_MAX-byte payload. (#1185)
+  * Improve CI environment (#1217, #1232)
+## << breaking changes >>
+  * Escape payload bytes in `msgpack_object_print()` and `msgpack_object_print_buffer()` (#1243)
+    str is escaped in the same way as the C++ library prints objects (`\"` `\\` `\/` `\b` `\f` `\n` `\r` `\t`, `\u00XX` for other control bytes and 0x7f),
+    bin/ext bytes are escaped as `\xNN`. The output changes for payloads containing quotes, backslashes, slashes or control characters.
 
 # 2026-08-25 version 7.0.2
   * Fix  integer overflow on msgpack_unpacker_expand_buffer(). (#1182)
