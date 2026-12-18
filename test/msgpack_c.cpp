@@ -2136,6 +2136,29 @@ TEST(MSGPACKC, init_msgpack_obj_map) {
     EXPECT_STREQ(value_str, obj.via.map.ptr->val.via.str.ptr);
 }
 
+TEST(MSGPACKC, object_equal_empty_str_bin_ext) {
+    // fixstr with no bytes, unpacked with a NULL str.ptr
+    const char buf[] = { (char)0xa0 };
+    msgpack_zone z;
+    msgpack_zone_init(&z, 2048);
+    msgpack_object str;
+    EXPECT_EQ(MSGPACK_UNPACK_SUCCESS, msgpack_unpack(buf, sizeof(buf), NULL, &z, &str));
+    EXPECT_EQ(MSGPACK_OBJECT_STR, str.type);
+    EXPECT_TRUE(msgpack_object_equal(str, str));
+
+    msgpack_object bin;
+    msgpack_object_init_bin(&bin, NULL, 0);
+    EXPECT_TRUE(msgpack_object_equal(bin, bin));
+
+    msgpack_object ext1, ext2;
+    msgpack_object_init_ext(&ext1, 1, NULL, 0);
+    msgpack_object_init_ext(&ext2, 2, NULL, 0);
+    EXPECT_TRUE(msgpack_object_equal(ext1, ext1));
+    EXPECT_FALSE(msgpack_object_equal(ext1, ext2));
+
+    msgpack_zone_destroy(&z);
+}
+
 /* test for vrefbuffer */
 #define GEN_TEST_VREFBUFFER_PREPARE(...)                       \
     msgpack_vrefbuffer vbuf;                                   \
