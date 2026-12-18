@@ -5,6 +5,9 @@
 
 #include <sstream>
 
+#include <climits>
+#include <cstdint>
+
 BOOST_AUTO_TEST_CASE(pack_num)
 {
     msgpack::sbuffer sbuf;
@@ -599,4 +602,27 @@ BOOST_AUTO_TEST_CASE(unpack_empty_map_32)
     BOOST_CHECK_EQUAL(oh.get().type, msgpack::type::MAP);
     BOOST_CHECK_EQUAL(oh.get().via.map.size, 0u);
     BOOST_CHECK_EQUAL(off, 5u);
+}
+
+// pack_ext() takes a size_t, so on a 64-bit target a length over 0xffffffff
+// would be truncated into the ext32 header. Guarded with the preprocessor
+// rather than a runtime check so that the constant does not overflow (and
+// warn) on 32-bit targets.
+BOOST_AUTO_TEST_CASE(pack_ext_length_over_uint32_max)
+{
+#if SIZE_MAX > UINT_MAX
+    msgpack::sbuffer sbuf;
+    msgpack::packer<msgpack::sbuffer> pk(&sbuf);
+
+    BOOST_CHECK_THROW(pk.pack_ext(static_cast<std::size_t>(0xffffffff) + 1, 1),
+                      msgpack::container_size_overflow);
+    BOOST_CHECK_EQUAL(sbuf.size(), 0u);
+
+    // The spec maximum is still accepted; only the header is written here.
+    pk.pack_ext(static_cast<std::size_t>(0xffffffff), 1);
+    BOOST_CHECK_EQUAL(sbuf.size(), 6u);
+    BOOST_CHECK_EQUAL(static_cast<unsigned char>(sbuf.data()[0]), 0xc9u);
+    BOOST_CHECK_EQUAL(static_cast<unsigned char>(sbuf.data()[1]), 0xffu);
+    BOOST_CHECK_EQUAL(static_cast<unsigned char>(sbuf.data()[4]), 0xffu);
+#endif // SIZE_MAX > UINT_MAX
 }
