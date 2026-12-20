@@ -79,6 +79,46 @@ TEST(unpack, sequence)
     msgpack_unpacked_destroy(&msg);
 }
 
+
+static void expect_bounded_incomplete_container(const char* data, size_t size)
+{
+    const size_t maximum_allocation = 1024 * 1024;
+
+    msgpack_unpacked msg;
+    msgpack_unpacked_init(&msg);
+    size_t offset = 0;
+    msgpack_unpack_return ret =
+        msgpack_unpack_next(&msg, data, size, &offset);
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, ret);
+    if (msg.zone != NULL) {
+        EXPECT_LT(msg.zone->chunk_list.free, maximum_allocation);
+    }
+    msgpack_unpacked_destroy(&msg);
+
+    msgpack_zone* zone = msgpack_zone_new(MSGPACK_ZONE_CHUNK_SIZE);
+    ASSERT_NE(nullptr, zone);
+    msgpack_object obj;
+    offset = 0;
+    ret = msgpack_unpack(data, size, &offset, zone, &obj);
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, ret);
+    if (zone != NULL) {
+        EXPECT_LT(zone->chunk_list.free, maximum_allocation);
+    }
+    msgpack_zone_free(zone);
+}
+
+TEST(unpack, oversized_array32_is_bounded_by_input)
+{
+    const char data[] = "\xdd\xff\xff\x00\x03\xff\xff\xff\x03";
+    expect_bounded_incomplete_container(data, sizeof(data) - 1);
+}
+
+TEST(unpack, oversized_map32_is_bounded_by_input)
+{
+    const char data[] = "\xdf\xff\xff\x00\x03\xff\xff\xff\x03";
+    expect_bounded_incomplete_container(data, sizeof(data) - 1);
+}
+
 TEST(pack, insufficient)
 {
     msgpack_sbuffer* sbuf = msgpack_sbuffer_new();
