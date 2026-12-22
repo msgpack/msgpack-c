@@ -18,6 +18,8 @@
 #include <climits>
 #include <ostream>
 
+#include "msgpack/adaptor/check_container_size.hpp"
+
 namespace msgpack {
 
 /// @cond
@@ -1315,6 +1317,7 @@ inline packer<Stream>& packer<Stream>::pack_bin_body(const char* b, uint32_t l)
 template <typename Stream>
 inline packer<Stream>& packer<Stream>::pack_ext(size_t l, int8_t type)
 {
+    msgpack::detail::check_container_size_for_ext<sizeof(std::size_t)>(l);
     switch(l) {
     case 1: {
         char buf[2];
