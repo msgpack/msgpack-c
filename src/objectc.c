@@ -584,16 +584,19 @@ bool msgpack_object_equal(const msgpack_object x, const msgpack_object y)
 
     case MSGPACK_OBJECT_STR:
         return x.via.str.size == y.via.str.size &&
-            memcmp(x.via.str.ptr, y.via.str.ptr, x.via.str.size) == 0;
+            (x.via.str.size == 0 ||
+             memcmp(x.via.str.ptr, y.via.str.ptr, x.via.str.size) == 0);
 
     case MSGPACK_OBJECT_BIN:
         return x.via.bin.size == y.via.bin.size &&
-            memcmp(x.via.bin.ptr, y.via.bin.ptr, x.via.bin.size) == 0;
+            (x.via.bin.size == 0 ||
+             memcmp(x.via.bin.ptr, y.via.bin.ptr, x.via.bin.size) == 0);
 
     case MSGPACK_OBJECT_EXT:
         return x.via.ext.size == y.via.ext.size &&
             x.via.ext.type == y.via.ext.type &&
-            memcmp(x.via.ext.ptr, y.via.ext.ptr, x.via.ext.size) == 0;
+            (x.via.ext.size == 0 ||
+             memcmp(x.via.ext.ptr, y.via.ext.ptr, x.via.ext.size) == 0);
 
     case MSGPACK_OBJECT_ARRAY:
         if(x.via.array.size != y.via.array.size) {

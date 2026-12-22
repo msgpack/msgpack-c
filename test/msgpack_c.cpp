@@ -2031,6 +2031,51 @@ TEST(MSGPACKC, object_print_str_escape) {
   EXPECT_STREQ(expected, buffer);
 }
 
+TEST(MSGPACKC, object_equal_decoded_empty_str) {
+  // ["", ""]: an empty fixstr decodes with a NULL payload pointer, so
+  // comparing two of them used to call memcmp(NULL, NULL, 0)
+  const char data[] = { '\x92', '\xa0', '\xa0' };
+
+  msgpack_zone z;
+  msgpack_zone_init(&z, 2048);
+  msgpack_object obj;
+  EXPECT_EQ(MSGPACK_UNPACK_SUCCESS, msgpack_unpack(data, sizeof(data), NULL, &z, &obj));
+  ASSERT_EQ(MSGPACK_OBJECT_ARRAY, obj.type);
+  ASSERT_EQ(2U, obj.via.array.size);
+  EXPECT_EQ(MSGPACK_OBJECT_STR, obj.via.array.ptr[0].type);
+  EXPECT_EQ(0U, obj.via.array.ptr[0].via.str.size);
+
+  EXPECT_TRUE(msgpack_object_equal(obj.via.array.ptr[0], obj.via.array.ptr[1]));
+
+  msgpack_zone_destroy(&z);
+}
+
+TEST(MSGPACKC, object_equal_empty_str_bin_ext_null_ptr) {
+  msgpack_object str;
+  str.type = MSGPACK_OBJECT_STR;
+  str.via.str.ptr = NULL;
+  str.via.str.size = 0;
+
+  msgpack_object bin;
+  bin.type = MSGPACK_OBJECT_BIN;
+  bin.via.bin.ptr = NULL;
+  bin.via.bin.size = 0;
+
+  msgpack_object ext;
+  ext.type = MSGPACK_OBJECT_EXT;
+  ext.via.ext.type = 1;
+  ext.via.ext.ptr = NULL;
+  ext.via.ext.size = 0;
+
+  EXPECT_TRUE(msgpack_object_equal(str, str));
+  EXPECT_TRUE(msgpack_object_equal(bin, bin));
+  EXPECT_TRUE(msgpack_object_equal(ext, ext));
+
+  msgpack_object other_ext = ext;
+  other_ext.via.ext.type = 2;
+  EXPECT_FALSE(msgpack_object_equal(ext, other_ext));
+}
+
 TEST(MSGPACKC, init_msgpack_obj_nil) {
     msgpack_object obj;
     msgpack_object_init_nil(&obj);
