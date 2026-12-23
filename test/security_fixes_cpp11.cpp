@@ -334,4 +334,12 @@ BOOST_AUTO_TEST_CASE(stringize_control_byte_leaves_stream_state_alone)
     decorated << std::showbase << std::uppercase;
     decorated << oh.get();
     BOOST_CHECK_EQUAL(decorated.str(), "\"a\\u0001b\"");
+
+    // adjustfield is part of fmtflags, but the old code set width/fill after
+    // saving them, so std::left padded the escape on the right and emitted
+    // \u1000 for 0x01. Unformatted output ignores adjustfield entirely.
+    std::ostringstream left;
+    left << std::left;
+    left << oh.get();
+    BOOST_CHECK_EQUAL(left.str(), "\"a\\u0001b\"");
 }
