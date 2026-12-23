@@ -178,7 +178,19 @@ static inline char* msgpack_zbuffer_flush(msgpack_zbuffer* zbuf)
         case Z_STREAM_END:
             return zbuf->data;
         case Z_OK:
+            if(!msgpack_zbuffer_expand(zbuf)) {
+                return NULL;
+            }
+            break;
         case Z_BUF_ERROR:
+            /* No progress is possible. Growing the buffer only helps when
+             * there is no output space left; with space available, for
+             * example input left over from a write that failed after the
+             * stream was finished, expanding would loop forever,
+             * allocating without bound. */
+            if(zbuf->stream.avail_out != 0) {
+                return NULL;
+            }
             if(!msgpack_zbuffer_expand(zbuf)) {
                 return NULL;
             }
