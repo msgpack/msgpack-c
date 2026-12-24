@@ -1787,4 +1787,47 @@ BOOST_AUTO_TEST_CASE(timespec_nanosec_out_of_range)
     BOOST_CHECK_THROW(oh.get().as<timespec>(), msgpack::type_error);
 }
 
+BOOST_AUTO_TEST_CASE(timespec_pack_nanosec_out_of_range)
+{
+    // Encoding must refuse what decoding rejects: an out-of-range tv_nsec
+    // used to be shifted into the timestamp64 field (or truncated in
+    // timestamp96), so 2^30 ns silently packed as a plain timestamp32
+    // with the nanoseconds dropped.
+    const timespec invalid[] = {
+        { 0, 1000000000 },
+        { 42, 0x40000000 },
+        { 0, -1 },
+        { -1, -1 }
+    };
+    for (std::size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        std::stringstream ss;
+        BOOST_CHECK_THROW(msgpack::pack(ss, invalid[i]), msgpack::type_error);
+        BOOST_CHECK(ss.str().empty());
+
+        msgpack::zone z;
+        BOOST_CHECK_THROW(msgpack::object(invalid[i], z), msgpack::type_error);
+    }
+
+    if (sizeof(decltype(std::declval<timespec>().tv_sec)) > 4) {
+        // timestamp96 path
+        timespec val{ static_cast<decltype(std::declval<timespec>().tv_sec)>(1LL << 34), 1000000000 };
+        std::stringstream ss;
+        BOOST_CHECK_THROW(msgpack::pack(ss, val), msgpack::type_error);
+        BOOST_CHECK(ss.str().empty());
+        msgpack::zone z;
+        BOOST_CHECK_THROW(msgpack::object(val, z), msgpack::type_error);
+    }
+
+    // The valid boundaries still round-trip.
+    const timespec valid[] = { { 0, 0 }, { 0, 999999999 }, { -1, 999999999 } };
+    for (std::size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); ++i) {
+        std::stringstream ss;
+        msgpack::pack(ss, valid[i]);
+        msgpack::object_handle oh = msgpack::unpack(ss.str().data(), ss.str().size());
+        timespec val = oh.get().as<timespec>();
+        BOOST_CHECK_EQUAL(valid[i].tv_sec, val.tv_sec);
+        BOOST_CHECK_EQUAL(valid[i].tv_nsec, val.tv_nsec);
+    }
+}
+
 #endif // !defined(MSGPACK_USE_CPP03)
