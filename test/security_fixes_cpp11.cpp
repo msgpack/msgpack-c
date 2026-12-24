@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -314,4 +315,31 @@ BOOST_AUTO_TEST_CASE(vector_bool_empty_array_clears_destination)
     msgpack::object_handle empty = msgpack::unpack("\x90", 1); // empty fixarray
     empty.get().convert(v);
     BOOST_CHECK(v.empty());
+}
+
+// D5: stringizing a STR that carries a control byte must leave the destination
+// stream alone. setfill() is not part of fmtflags, so restoring only the flags
+// left the caller's fill character set to zero, and a caller that had set
+// showbase got a corrupted escape sequence.
+BOOST_AUTO_TEST_CASE(stringize_control_byte_leaves_stream_state_alone)
+{
+    msgpack::object_handle oh = msgpack::unpack("\xa3\x61\x01\x62", 4); // "a\x01b"
+
+    std::ostringstream os;
+    os << oh.get();
+    BOOST_CHECK_EQUAL(os.str(), "\"a\\u0001b\"");
+    BOOST_CHECK_EQUAL(os.fill(), ' ');
+
+    std::ostringstream decorated;
+    decorated << std::showbase << std::uppercase;
+    decorated << oh.get();
+    BOOST_CHECK_EQUAL(decorated.str(), "\"a\\u0001b\"");
+
+    // adjustfield is part of fmtflags, but the old code set width/fill after
+    // saving them, so std::left padded the escape on the right and emitted
+    // \u1000 for 0x01. Unformatted output ignores adjustfield entirely.
+    std::ostringstream left;
+    left << std::left;
+    left << oh.get();
+    BOOST_CHECK_EQUAL(left.str(), "\"a\\u0001b\"");
 }

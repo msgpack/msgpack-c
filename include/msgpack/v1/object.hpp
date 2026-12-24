@@ -453,9 +453,16 @@ struct object_stringize_visitor {
             default: {
                 unsigned int code = static_cast<unsigned int>(c);
                 if (code < 0x20 || code == 0x7f) {
-                    std::ios::fmtflags flags(m_os.flags());
-                    m_os << "\\u" << std::hex << std::setw(4) << std::setfill('0') << (code & 0xff);
-                    m_os.flags(flags);
+                    // Fixed-shape escape, written unformatted: it must not depend on,
+                    // or disturb, the basefield / uppercase / showbase / width / fill
+                    // settings of a stream this visitor does not own.
+                    static const char hexdigits[] = "0123456789abcdef";
+                    const char esc[6] = {
+                        '\\', 'u', '0', '0',
+                        hexdigits[(code >> 4) & 0x0f],
+                        hexdigits[code & 0x0f]
+                    };
+                    m_os.write(esc, 6);
                 }
                 else {
                     m_os << c;
