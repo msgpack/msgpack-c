@@ -63,6 +63,7 @@ template <>
 struct pack<timespec> {
     template <typename Stream>
     msgpack::packer<Stream>& operator()(msgpack::packer<Stream>& o, const timespec& v) const {
+        if (v.tv_nsec < 0 || v.tv_nsec > 999999999) { throw msgpack::type_error(); }
         if ((static_cast<uint64_t>(v.tv_sec) >> 34) == 0) {
             uint64_t data64 = (static_cast<uint64_t>(v.tv_nsec) << 34) | static_cast<uint64_t>(v.tv_sec);
             if ((data64 & 0xffffffff00000000L) == 0) {
@@ -96,6 +97,7 @@ struct pack<timespec> {
 template <>
 struct object_with_zone<timespec> {
     void operator()(msgpack::object::with_zone& o, const timespec& v) const {
+        if (v.tv_nsec < 0 || v.tv_nsec > 999999999) { throw msgpack::type_error(); }
         if ((static_cast<uint64_t>(v.tv_sec) >> 34) == 0) {
             uint64_t data64 = (static_cast<uint64_t>(v.tv_nsec) << 34) | static_cast<uint64_t>(v.tv_sec);
             if ((data64 & 0xffffffff00000000L) == 0) {
