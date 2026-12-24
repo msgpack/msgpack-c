@@ -63,6 +63,7 @@ static inline int msgpack_sbuffer_write(void* data, const char* buf, size_t len)
 
     assert(buf || len == 0);
     if(!buf) return 0;
+    if(len == 0) return 0; /* data is NULL before the first allocation and after release() */
 
     if((sbuf->size + len) < len) {
         /* size + len would wrap around */

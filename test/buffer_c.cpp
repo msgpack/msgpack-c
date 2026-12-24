@@ -150,6 +150,26 @@ TEST(buffer, sbuffer_c)
     msgpack_sbuffer_free(sbuf);
 }
 
+TEST(buffer, sbuffer_c_empty_write)
+{
+    msgpack_sbuffer sbuf;
+    msgpack_sbuffer_init(&sbuf);
+
+    // nothing is allocated yet: data is NULL
+    EXPECT_EQ(0, msgpack_sbuffer_write(&sbuf, "", 0));
+    EXPECT_EQ(0U, sbuf.size);
+    EXPECT_TRUE(sbuf.data == NULL);
+
+    // release() leaves data NULL again
+    EXPECT_EQ(0, msgpack_sbuffer_write(&sbuf, "a", 1));
+    free(msgpack_sbuffer_release(&sbuf));
+    EXPECT_EQ(0, msgpack_sbuffer_write(&sbuf, "", 0));
+    EXPECT_EQ(0U, sbuf.size);
+    EXPECT_TRUE(sbuf.data == NULL);
+
+    msgpack_sbuffer_destroy(&sbuf);
+}
+
 TEST(buffer, sbuffer_c_size_overflow)
 {
     msgpack_sbuffer *sbuf;
