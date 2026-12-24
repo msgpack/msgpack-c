@@ -177,8 +177,17 @@ static inline char* msgpack_zbuffer_flush(msgpack_zbuffer* zbuf)
         switch(deflate(&zbuf->stream, Z_FINISH)) {
         case Z_STREAM_END:
             return zbuf->data;
-        case Z_OK:
         case Z_BUF_ERROR:
+            /* No progress is possible. Growing the buffer only helps when
+             * there is no output space left; with space available, for
+             * example input left over from a write that failed after the
+             * stream was finished, expanding would loop forever,
+             * allocating without bound. */
+            if(zbuf->stream.avail_out != 0) {
+                return NULL;
+            }
+            /* fall through */
+        case Z_OK:
             if(!msgpack_zbuffer_expand(zbuf)) {
                 return NULL;
             }
