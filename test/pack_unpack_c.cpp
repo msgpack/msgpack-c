@@ -79,7 +79,6 @@ TEST(unpack, sequence)
     msgpack_unpacked_destroy(&msg);
 }
 
-
 static void expect_bounded_incomplete_container(const char* data, size_t size)
 {
     const size_t maximum_allocation = 1024 * 1024;
@@ -90,20 +89,18 @@ static void expect_bounded_incomplete_container(const char* data, size_t size)
     msgpack_unpack_return ret =
         msgpack_unpack_next(&msg, data, size, &offset);
     EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, ret);
-    if (msg.zone != NULL) {
-        EXPECT_LT(msg.zone->chunk_list.free, maximum_allocation);
-    }
+    // a huge chunk would leave a huge remainder behind
+    ASSERT_TRUE(msg.zone != NULL);
+    EXPECT_LT(msg.zone->chunk_list.free, maximum_allocation);
     msgpack_unpacked_destroy(&msg);
 
     msgpack_zone* zone = msgpack_zone_new(MSGPACK_ZONE_CHUNK_SIZE);
-    ASSERT_NE(nullptr, zone);
+    ASSERT_TRUE(zone != NULL);
     msgpack_object obj;
     offset = 0;
     ret = msgpack_unpack(data, size, &offset, zone, &obj);
     EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, ret);
-    if (zone != NULL) {
-        EXPECT_LT(zone->chunk_list.free, maximum_allocation);
-    }
+    EXPECT_LT(zone->chunk_list.free, maximum_allocation);
     msgpack_zone_free(zone);
 }
 

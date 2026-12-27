@@ -220,12 +220,16 @@ static inline int template_callback_array(unpack_user* u, unsigned int n, msgpac
         return MSGPACK_UNPACK_PARSE_ERROR;
 #endif
 
+    // An element takes at least one byte, so a complete array cannot hold
+    // more elements than there are input bytes.
     if (u->max_container_bytes != 0 && count > u->max_container_bytes) {
         count = u->max_container_bytes;
     }
 
     // Let's leverage the fact that sizeof(msgpack_object) is a compile time constant
     // to check for int overflows.
+    // Note - while n is constrained to 32-bit, the product of n * sizeof(msgpack_object)
+    // might not be constrained to 4GB on 64-bit systems
 #if SIZE_MAX == UINT_MAX
     if (count > SIZE_MAX/sizeof(msgpack_object))
         return MSGPACK_UNPACK_NOMEM_ERROR;
@@ -271,12 +275,17 @@ static inline int template_callback_map(unpack_user* u, unsigned int n, msgpack_
         return MSGPACK_UNPACK_PARSE_ERROR;
 #endif
 
+    // A key/value pair takes at least two bytes.
     if (u->max_container_bytes != 0 && count > u->max_container_bytes / 2) {
         count = u->max_container_bytes / 2;
     }
 
     // Let's leverage the fact that sizeof(msgpack_object_kv) is a compile time constant
-    // to check for int overflows.
+    // to check for int overflows
+    // Note - while n is constrained to 32-bit, the product of n * sizeof(msgpack_object)
+    // might not be constrained to 4GB on 64-bit systems
+
+    // Note - this will always be false on 64-bit systems
 #if SIZE_MAX == UINT_MAX
     if (count > SIZE_MAX/sizeof(msgpack_object_kv))
         return MSGPACK_UNPACK_NOMEM_ERROR;
@@ -606,7 +615,6 @@ void msgpack_unpacker_reset(msgpack_unpacker* mpac)
 {
     template_init(CTX_CAST(mpac->ctx));
     // don't reset referenced flag
-    CTX_CAST(mpac->ctx)->user.max_container_bytes = 0;
     mpac->parsed = 0;
 }
 
