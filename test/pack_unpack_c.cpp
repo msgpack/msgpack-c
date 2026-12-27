@@ -81,38 +81,37 @@ TEST(unpack, sequence)
 
 static void expect_bounded_incomplete_container(const char* data, size_t size)
 {
-    const size_t maximum_allocation = 1024 * 1024;
-
+    // Room for every element the input could hold fits in the first chunk. A
+    // larger allocation adds a bigger chunk and leaves a bigger remainder.
     msgpack_unpacked msg;
     msgpack_unpacked_init(&msg);
     size_t offset = 0;
-    msgpack_unpack_return ret =
-        msgpack_unpack_next(&msg, data, size, &offset);
-    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, ret);
-    // a huge chunk would leave a huge remainder behind
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE,
+              msgpack_unpack_next(&msg, data, size, &offset));
     ASSERT_TRUE(msg.zone != NULL);
-    EXPECT_LT(msg.zone->chunk_list.free, maximum_allocation);
+    EXPECT_LE(msg.zone->chunk_list.free, static_cast<size_t>(MSGPACK_ZONE_CHUNK_SIZE));
     msgpack_unpacked_destroy(&msg);
 
     msgpack_zone* zone = msgpack_zone_new(MSGPACK_ZONE_CHUNK_SIZE);
     ASSERT_TRUE(zone != NULL);
     msgpack_object obj;
     offset = 0;
-    ret = msgpack_unpack(data, size, &offset, zone, &obj);
-    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE, ret);
-    EXPECT_LT(zone->chunk_list.free, maximum_allocation);
+    EXPECT_EQ(MSGPACK_UNPACK_CONTINUE,
+              msgpack_unpack(data, size, &offset, zone, &obj));
+    EXPECT_LE(zone->chunk_list.free, static_cast<size_t>(MSGPACK_ZONE_CHUNK_SIZE));
     msgpack_zone_free(zone);
 }
 
+// 100000 elements stays within the optional compile-time limits used in CI.
 TEST(unpack, oversized_array32_is_bounded_by_input)
 {
-    const char data[] = "\xdd\xff\xff\x00\x03\xff\xff\xff\x03";
+    const char data[] = "\xdd\x00\x01\x86\xa0\xff\xff\xff\x03";
     expect_bounded_incomplete_container(data, sizeof(data) - 1);
 }
 
 TEST(unpack, oversized_map32_is_bounded_by_input)
 {
-    const char data[] = "\xdf\xff\xff\x00\x03\xff\xff\xff\x03";
+    const char data[] = "\xdf\x00\x01\x86\xa0\xff\xff\xff\x03";
     expect_bounded_incomplete_container(data, sizeof(data) - 1);
 }
 
