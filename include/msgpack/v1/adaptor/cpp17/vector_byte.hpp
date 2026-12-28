@@ -91,6 +91,9 @@ struct object<std::vector<std::byte, Alloc> > {
         if (size != 0) {
             o.via.bin.ptr = reinterpret_cast<char const*>(&v.front());
         }
+        else {
+            o.via.bin.ptr = MSGPACK_NULLPTR;
+        }
         o.via.bin.size = size;
     }
 };
@@ -105,6 +108,9 @@ struct object_with_zone<std::vector<std::byte, Alloc> > {
             char* ptr = static_cast<char*>(o.zone.allocate_align(size, MSGPACK_ZONE_ALIGNOF(char)));
             o.via.bin.ptr = ptr;
             std::memcpy(ptr, &v.front(), size);
+        }
+        else {
+            o.via.bin.ptr = MSGPACK_NULLPTR;
         }
     }
 };

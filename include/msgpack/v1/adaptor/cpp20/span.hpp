@@ -73,6 +73,9 @@ namespace adaptor {
             if (size != 0) {                                                                                        \
                 o.via.bin.ptr = reinterpret_cast<char const*>(v.data());                                            \
             }                                                                                                       \
+            else {                                                                                                  \
+                o.via.bin.ptr = MSGPACK_NULLPTR;                                                                    \
+            }                                                                                                       \
             o.via.bin.size = size;                                                                                  \
         }                                                                                                           \
     };
@@ -88,6 +91,9 @@ namespace adaptor {
                 char* ptr = static_cast<char*>(o.zone.allocate_align(size, MSGPACK_ZONE_ALIGNOF(char)));            \
                 o.via.bin.ptr = ptr;                                                                                \
                 std::memcpy(ptr, v.data(), size);                                                                   \
+            }                                                                                                       \
+            else {                                                                                                  \
+                o.via.bin.ptr = MSGPACK_NULLPTR;                                                                    \
             }                                                                                                       \
         }                                                                                                           \
     };

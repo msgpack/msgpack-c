@@ -14,6 +14,10 @@
 #include <tuple>
 #include <vector>
 
+#if MSGPACK_CPP_VERSION > 201703
+#include <span>
+#endif // MSGPACK_CPP_VERSION > 201703
+
 // Regression tests for memory-safety / correctness fixes.
 // See the audit that accompanied the msgpack_unpacker_expand_buffer overflow fix.
 
@@ -342,4 +346,55 @@ BOOST_AUTO_TEST_CASE(stringize_control_byte_leaves_stream_state_alone)
     left << std::left;
     left << oh.get();
     BOOST_CHECK_EQUAL(left.str(), "\"a\\u0001b\"");
+}
+
+
+// D6: an empty std::vector<char>/<unsigned char>/<std::byte>,
+// std::array<std::byte, N> or std::span<byte-like> published as a BIN object
+// must carry a null data pointer. The assignment sat inside the size != 0
+// branch, so an object reused for a second payload kept the first payload's
+// pointer and a freshly built one carried whatever its union happened to hold.
+namespace {
+
+template <typename T>
+void check_empty_bin_pointer(const T& empty)
+{
+    static const char stale[] = "stale";
+
+    msgpack::object o;
+    o.type = msgpack::type::BIN;
+    o.via.bin.ptr = stale;
+    o.via.bin.size = sizeof(stale) - 1;
+    msgpack::operator<<(o, empty);
+    BOOST_CHECK_EQUAL(o.via.bin.size, 0u);
+    BOOST_CHECK(o.via.bin.ptr == MSGPACK_NULLPTR);
+
+    msgpack::zone z;
+    msgpack::object::with_zone oz(z);
+    oz.type = msgpack::type::BIN;
+    oz.via.bin.ptr = stale;
+    oz.via.bin.size = sizeof(stale) - 1;
+    msgpack::operator<<(oz, empty);
+    BOOST_CHECK_EQUAL(oz.via.bin.size, 0u);
+    BOOST_CHECK(oz.via.bin.ptr == MSGPACK_NULLPTR);
+}
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE(empty_bin_adaptors_null_the_data_pointer)
+{
+    check_empty_bin_pointer(std::vector<char>());
+    check_empty_bin_pointer(std::vector<unsigned char>());
+
+#if MSGPACK_CPP_VERSION >= 201703
+    check_empty_bin_pointer(std::vector<std::byte>());
+    check_empty_bin_pointer(std::array<std::byte, 0>());
+#endif // MSGPACK_CPP_VERSION >= 201703
+
+#if MSGPACK_CPP_VERSION > 201703
+    check_empty_bin_pointer(std::span<char>());
+    check_empty_bin_pointer(std::span<const char>());
+    check_empty_bin_pointer(std::span<unsigned char>());
+    check_empty_bin_pointer(std::span<std::byte>());
+#endif // MSGPACK_CPP_VERSION > 201703
 }
