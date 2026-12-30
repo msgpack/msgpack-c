@@ -20,6 +20,7 @@
 typedef struct {
     msgpack_zone** z;
     bool referenced;
+    size_t max_container_bytes;
 } unpack_user;
 
 
@@ -211,25 +212,33 @@ static inline int template_callback_false(unpack_user* u, msgpack_object* o)
 
 static inline int template_callback_array(unpack_user* u, unsigned int n, msgpack_object* o)
 {
+    size_t count = n;
     size_t size;
-    // Let's leverage the fact that sizeof(msgpack_object) is a compile time constant
-    // to check for int overflows.
-    // Note - while n is constrained to 32-bit, the product of n * sizeof(msgpack_object)
-    // might not be constrained to 4GB on 64-bit systems
-#if SIZE_MAX == UINT_MAX
-    if (n > SIZE_MAX/sizeof(msgpack_object))
-        return MSGPACK_UNPACK_NOMEM_ERROR;
-#endif
 
 #if MSGPACK_UNPACK_ARRAY_LIMIT
     if (n > MSGPACK_UNPACK_ARRAY_LIMIT)
         return MSGPACK_UNPACK_PARSE_ERROR;
 #endif
 
+    // An element takes at least one byte, so a complete array cannot hold
+    // more elements than there are input bytes.
+    if (u->max_container_bytes != 0 && count > u->max_container_bytes) {
+        count = u->max_container_bytes;
+    }
+
+    // Let's leverage the fact that sizeof(msgpack_object) is a compile time constant
+    // to check for int overflows.
+    // Note - while n is constrained to 32-bit, the product of n * sizeof(msgpack_object)
+    // might not be constrained to 4GB on 64-bit systems
+#if SIZE_MAX == UINT_MAX
+    if (count > SIZE_MAX/sizeof(msgpack_object))
+        return MSGPACK_UNPACK_NOMEM_ERROR;
+#endif
+
     o->type = MSGPACK_OBJECT_ARRAY;
     o->via.array.size = 0;
 
-    size = n * sizeof(msgpack_object);
+    size = count * sizeof(msgpack_object);
 
     if (*u->z == NULL) {
         *u->z = msgpack_zone_new(MSGPACK_ZONE_CHUNK_SIZE);
@@ -258,7 +267,19 @@ static inline int template_callback_array_item(unpack_user* u, msgpack_object* c
 
 static inline int template_callback_map(unpack_user* u, unsigned int n, msgpack_object* o)
 {
+    size_t count = n;
     size_t size;
+
+#if MSGPACK_UNPACK_MAP_LIMIT
+    if (n > MSGPACK_UNPACK_MAP_LIMIT)
+        return MSGPACK_UNPACK_PARSE_ERROR;
+#endif
+
+    // A key/value pair takes at least two bytes.
+    if (u->max_container_bytes != 0 && count > u->max_container_bytes / 2) {
+        count = u->max_container_bytes / 2;
+    }
+
     // Let's leverage the fact that sizeof(msgpack_object_kv) is a compile time constant
     // to check for int overflows
     // Note - while n is constrained to 32-bit, the product of n * sizeof(msgpack_object)
@@ -266,19 +287,14 @@ static inline int template_callback_map(unpack_user* u, unsigned int n, msgpack_
 
     // Note - this will always be false on 64-bit systems
 #if SIZE_MAX == UINT_MAX
-    if (n > SIZE_MAX/sizeof(msgpack_object_kv))
+    if (count > SIZE_MAX/sizeof(msgpack_object_kv))
         return MSGPACK_UNPACK_NOMEM_ERROR;
-#endif
-
-#if MSGPACK_UNPACK_MAP_LIMIT
-    if (n > MSGPACK_UNPACK_MAP_LIMIT)
-        return MSGPACK_UNPACK_PARSE_ERROR;
 #endif
 
     o->type = MSGPACK_OBJECT_MAP;
     o->via.map.size = 0;
 
-    size = n * sizeof(msgpack_object_kv);
+    size = count * sizeof(msgpack_object_kv);
 
     if (*u->z == NULL) {
         *u->z = msgpack_zone_new(MSGPACK_ZONE_CHUNK_SIZE);
@@ -426,6 +442,7 @@ bool msgpack_unpacker_init(msgpack_unpacker* mpac, size_t initial_buffer_size)
     template_init(CTX_CAST(mpac->ctx));
     CTX_CAST(mpac->ctx)->user.z = &mpac->z;
     CTX_CAST(mpac->ctx)->user.referenced = false;
+    CTX_CAST(mpac->ctx)->user.max_container_bytes = 0;
 
     return true;
 }
@@ -674,6 +691,7 @@ msgpack_unpack(const char* data, size_t len, size_t* off,
 
         ctx.user.z = &result_zone;
         ctx.user.referenced = false;
+        ctx.user.max_container_bytes = len - noff;
 
         e = template_execute(&ctx, data, len, &noff);
         if(e < 0) {
@@ -716,6 +734,7 @@ msgpack_unpack_next(msgpack_unpacked* result,
 
         ctx.user.z = &result->zone;
         ctx.user.referenced = false;
+        ctx.user.max_container_bytes = len - noff;
 
         e = template_execute(&ctx, data, len, &noff);
 
