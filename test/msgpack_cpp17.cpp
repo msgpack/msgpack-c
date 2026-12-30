@@ -222,6 +222,16 @@ BOOST_AUTO_TEST_CASE(string_view_object_with_zone)
     BOOST_CHECK(val1 == val2);
 }
 
+BOOST_AUTO_TEST_CASE(string_view_object_with_zone_copy)
+{
+    msgpack::zone z;
+    std::string s = "ABC";
+    std::string_view val1(s);
+    msgpack::object obj(val1, z);
+    s[0] = 'X';
+    BOOST_CHECK(obj.as<std::string_view>() == "ABC");
+}
+
 #endif // MSGPACK_HAS_INCLUDE(<string_view>)
 
 BOOST_AUTO_TEST_CASE(byte_pack_convert)

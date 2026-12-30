@@ -20,6 +20,8 @@
 
 #include <boost/utility/string_ref.hpp>
 
+#include <cstring>
+
 namespace msgpack {
 
 /// @cond
@@ -70,7 +72,17 @@ struct object<boost::string_ref> {
 template <>
 struct object_with_zone<boost::string_ref> {
     void operator()(msgpack::object::with_zone& o, const boost::string_ref& v) const {
-        static_cast<msgpack::object&>(o) << v;
+        uint32_t size = checked_get_container_size(v.size());
+        o.type = msgpack::type::STR;
+        o.via.str.size = size;
+        if (size != 0) {
+            char* ptr = static_cast<char*>(o.zone.allocate_align(size, MSGPACK_ZONE_ALIGNOF(char)));
+            o.via.str.ptr = ptr;
+            std::memcpy(ptr, v.data(), size);
+        }
+        else {
+            o.via.str.ptr = MSGPACK_NULLPTR;
+        }
     }
 };
 

@@ -57,6 +57,16 @@ BOOST_AUTO_TEST_CASE(object_with_zone_string_view)
     BOOST_CHECK(val1 == val2);
 }
 
+BOOST_AUTO_TEST_CASE(object_with_zone_string_view_copy)
+{
+    msgpack::zone z;
+    std::string s = "ABC";
+    boost::string_view val1(s);
+    msgpack::object obj(val1, z);
+    s[0] = 'X';
+    BOOST_CHECK(obj.as<boost::string_view>() == "ABC");
+}
+
 #endif // (BOOST_VERSION / 100000) >= 1 && ((BOOST_VERSION / 100) % 1000) >= 61
 
 #endif // defined(MSGPACK_NO_BOOST)
