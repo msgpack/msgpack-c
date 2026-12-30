@@ -77,6 +77,23 @@ TEST(buffer, zbuffer_c_flush_without_data)
     msgpack_zbuffer_destroy(&zbuf);
 }
 
+TEST(buffer, zbuffer_c_flush_after_failed_write)
+{
+    static const char payload[] = "hello, world!";
+    msgpack_zbuffer zbuf;
+    memset(&zbuf, 0, sizeof(zbuf));
+    EXPECT_TRUE(msgpack_zbuffer_init(&zbuf, 1, MSGPACK_ZBUFFER_INIT_SIZE));
+    EXPECT_EQ(0, msgpack_zbuffer_write(&zbuf, payload, sizeof(payload) - 1));
+    EXPECT_TRUE(msgpack_zbuffer_flush(&zbuf) != NULL);
+
+    // The stream is finished, so this write fails and leaves input behind.
+    // Flushing again must report the error instead of expanding forever.
+    EXPECT_EQ(-1, msgpack_zbuffer_write(&zbuf, payload, sizeof(payload) - 1));
+    EXPECT_TRUE(msgpack_zbuffer_flush(&zbuf) == NULL);
+
+    msgpack_zbuffer_destroy(&zbuf);
+}
+
 TEST(buffer, fbuffer_c)
 {
 #if defined(_MSC_VER)
