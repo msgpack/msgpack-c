@@ -585,3 +585,119 @@ BOOST_AUTO_TEST_CASE(unpacker_reserve_more_than_twice)
     u.reserve_buffer(original_capacity * 3);
     BOOST_CHECK_EQUAL((original_capacity + COUNTER_SIZE) * 4 - COUNTER_SIZE, u.buffer_capacity());
 }
+
+// Every object takes at least one byte, so containers that declare more elements
+// than the input has bytes must be refused before their storage is allocated.
+
+namespace {
+
+enum unpack_result {
+    unpack_ok,
+    unpack_insufficient,
+    unpack_other_error
+};
+
+unpack_result try_unpack(std::string const& buf, std::size_t& off)
+{
+    try {
+        msgpack::object_handle oh;
+        msgpack::unpack(oh, buf.data(), buf.size(), off);
+        return unpack_ok;
+    }
+    catch (msgpack::insufficient_bytes const&) {
+        return unpack_insufficient;
+    }
+    catch (...) { // e.g. std::bad_alloc
+        return unpack_other_error;
+    }
+}
+
+unpack_result try_unpack(std::string const& buf)
+{
+    std::size_t off = 0;
+    return try_unpack(buf, off);
+}
+
+// The number of bytes that unpacking into `z` takes from the zone chunk.
+std::size_t zone_bytes(msgpack::zone& z, std::string const& buf)
+{
+    char* const before = static_cast<char*>(z.allocate_no_align(1));
+    BOOST_CHECK_THROW(msgpack::unpack(z, buf.data(), buf.size()), msgpack::insufficient_bytes);
+    char* const after = static_cast<char*>(z.allocate_no_align(1));
+    return static_cast<std::size_t>(after - before) - 1;
+}
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE(unpack_array_more_elements_than_input)
+{
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\xdd\xff\xff\xff\xff", 5)), unpack_insufficient);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\xdd\xff\xff\xff\xff\x01\x02", 7)), unpack_insufficient);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\xdc\xff\xff\x01", 4)), unpack_insufficient);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\x93\x01\x02", 3)), unpack_insufficient);
+}
+
+BOOST_AUTO_TEST_CASE(unpack_map_more_elements_than_input)
+{
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\xdf\xff\xff\xff\xff", 5)), unpack_insufficient);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\xdf\xff\xff\xff\xff\x01\x02", 7)), unpack_insufficient);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\xde\xff\xff\x01\x02", 5)), unpack_insufficient);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\x82\x01\x02\x03", 4)), unpack_insufficient);
+}
+
+BOOST_AUTO_TEST_CASE(unpack_truncated_container_allocates_nothing)
+{
+    // 100 elements fit into the chunk of the zone, so an allocation is visible.
+    msgpack::zone z(64 * 1024);
+    BOOST_CHECK_EQUAL(zone_bytes(z, std::string("\xdc\x00\x64\x01", 4)), 0u);
+    BOOST_CHECK_EQUAL(zone_bytes(z, std::string("\xde\x00\x64\x01", 4)), 0u);
+}
+
+BOOST_AUTO_TEST_CASE(unpack_nested_containers_share_the_bound)
+{
+    // Each header declares fewer elements than the input has bytes, but all of
+    // them together declare far more.
+    std::string buf;
+    for (int i = 0; i < 100; ++i) buf.append("\xdc\x00\xc8", 3); // array 16, 200 elements
+    BOOST_CHECK_EQUAL(buf.size(), 300u);
+
+    msgpack::zone z(4 * 1024 * 1024);
+    // Only the first one is allocated.
+    BOOST_CHECK(zone_bytes(z, buf) < 300 * sizeof(msgpack::object));
+}
+
+BOOST_AUTO_TEST_CASE(unpack_bound_accepts_smallest_complete_input)
+{
+    // All elements take one byte, so nothing is left of the bound at the end.
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\x93\x01\x02\x03", 4)), unpack_ok);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\x82\x01\x02\x03\x04", 5)), unpack_ok);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\x92\x91\x90\x81\x01\x90", 6)), unpack_ok);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\x90", 1)), unpack_ok);
+    BOOST_CHECK_EQUAL(try_unpack(std::string("\x80", 1)), unpack_ok);
+}
+
+BOOST_AUTO_TEST_CASE(unpack_bound_counts_from_offset)
+{
+    // [1, 2] followed by an array that lacks two elements
+    std::string const buf("\x92\x01\x02\x93\x01", 5);
+    std::size_t off = 0;
+    BOOST_CHECK_EQUAL(try_unpack(buf, off), unpack_ok);
+    BOOST_CHECK_EQUAL(off, 3u);
+    BOOST_CHECK_EQUAL(try_unpack(buf, off), unpack_insufficient);
+}
+
+BOOST_AUTO_TEST_CASE(unpacker_has_no_input_bound)
+{
+    // The rest of the message can still arrive, so the unpacker has to wait.
+    std::string const buf("\x93\x01\x02\x03", 4);
+    msgpack::unpacker pac;
+    msgpack::object_handle oh;
+    for (std::size_t i = 0; i < buf.size(); ++i) {
+        BOOST_CHECK(!pac.next(oh));
+        pac.reserve_buffer(1);
+        pac.buffer()[0] = buf[i];
+        pac.buffer_consumed(1);
+    }
+    BOOST_CHECK(pac.next(oh));
+    BOOST_CHECK_EQUAL(oh.get().via.array.size, 3u);
+}
