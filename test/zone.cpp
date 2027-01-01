@@ -5,6 +5,7 @@
 
 #include <limits>
 #include <new>
+#include <stdexcept>
 
 BOOST_AUTO_TEST_CASE(allocate_align)
 {
@@ -129,4 +130,118 @@ BOOST_AUTO_TEST_CASE(constructor_chunk_size_overflow)
     // A zone with the default chunk size is still constructible.
     msgpack::zone z;
     BOOST_CHECK(z.allocate_align(1) != MSGPACK_NULLPTR);
+}
+
+// Counts the objects that are alive.
+struct counted {
+    static int& alive()
+    {
+        static int value = 0;
+        return value;
+    }
+    counted() : num(42) { ++alive(); }
+    ~counted() { --alive(); num = 0; }
+    int num;
+private:
+    counted(const counted&);
+};
+
+// Allocates from the same zone in its constructor.
+struct nested {
+    nested(msgpack::zone* z, std::size_t pad, bool do_throw)
+    {
+        if (pad != 0) z->allocate_no_align(pad);
+        child = z->allocate<counted>();
+        last_child() = child;
+        if (do_throw) throw std::runtime_error("nested");
+    }
+    ~nested() { BOOST_CHECK_EQUAL(child->num, 42); }
+
+    static counted*& last_child()
+    {
+        static counted* value = MSGPACK_NULLPTR;
+        return value;
+    }
+
+    counted member;
+    counted* child;
+private:
+    nested(const nested&);
+};
+
+BOOST_AUTO_TEST_CASE(allocate_nested)
+{
+    {
+        msgpack::zone z;
+        // The child is alive when the destructor of the object runs.
+        z.allocate<nested>(&z, 0u, false);
+        BOOST_CHECK_EQUAL(counted::alive(), 2);
+    }
+    BOOST_CHECK_EQUAL(counted::alive(), 0);
+}
+
+BOOST_AUTO_TEST_CASE(allocate_nested_throw)
+{
+    // The second size needs a new chunk.
+    const std::size_t pads[] = { 0, MSGPACK_ZONE_CHUNK_SIZE };
+    for (std::size_t i = 0; i < 2; ++i) {
+        {
+            msgpack::zone z;
+            BOOST_CHECK_THROW(z.allocate<nested>(&z, pads[i], true), std::runtime_error);
+            BOOST_CHECK_EQUAL(counted::alive(), 1);
+
+            // The zone does not use the memory of the child again.
+            const counted* child = nested::last_child();
+            for (int j = 0; j < 100; ++j) {
+                *z.allocate<int>() = -1;
+            }
+            BOOST_CHECK_EQUAL(child->num, 42);
+        }
+        // The destructor of the object that was not constructed does not run.
+        BOOST_CHECK_EQUAL(counted::alive(), 0);
+    }
+}
+
+struct throwing {
+    throwing() { throw std::runtime_error("throwing"); }
+};
+
+BOOST_AUTO_TEST_CASE(allocate_throw_reuses_memory)
+{
+    msgpack::zone z;
+    char* before = static_cast<char*>(z.allocate_align(1));
+    BOOST_CHECK_THROW(z.allocate<throwing>(), std::runtime_error);
+    char* after = static_cast<char*>(z.allocate_align(1, 1));
+    BOOST_CHECK(after - before <= static_cast<std::ptrdiff_t>(MSGPACK_ZONE_ALIGN));
+}
+
+static void throwing_finalizer_func(void* user)
+{
+    ++*static_cast<int*>(user);
+    throw std::runtime_error("finalizer");
+}
+
+static void counting_finalizer_func(void* user)
+{
+    ++*static_cast<int*>(user);
+}
+
+BOOST_AUTO_TEST_CASE(clear_finalizer_throw)
+{
+    int calls[3] = { 0, 0, 0 };
+    msgpack::zone z;
+    z.push_finalizer(counting_finalizer_func, &calls[0]);
+    z.push_finalizer(throwing_finalizer_func, &calls[1]);
+    z.push_finalizer(counting_finalizer_func, &calls[2]);
+
+    BOOST_CHECK_THROW(z.clear(), std::runtime_error);
+    BOOST_CHECK_EQUAL(calls[0], 0);
+    BOOST_CHECK_EQUAL(calls[1], 1);
+    BOOST_CHECK_EQUAL(calls[2], 1);
+
+    // Only the finalizers that did not run yet are called.
+    z.clear();
+    BOOST_CHECK_EQUAL(calls[0], 1);
+    BOOST_CHECK_EQUAL(calls[1], 1);
+    BOOST_CHECK_EQUAL(calls[2], 1);
 }

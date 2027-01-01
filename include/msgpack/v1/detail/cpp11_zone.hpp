@@ -38,8 +38,12 @@ private:
     struct finalizer_array {
         finalizer_array():m_tail(MSGPACK_NULLPTR), m_end(MSGPACK_NULLPTR), m_array(MSGPACK_NULLPTR) {}
         void call() {
-            finalizer* fin = m_tail;
-            for(; fin != m_array; --fin) (*(fin-1))();
+            // Remove each finalizer before it runs, so that it does not run again if it throws.
+            while(m_tail != m_array) {
+                --m_tail;
+                finalizer fin = *m_tail;
+                fin();
+            }
         }
         ~finalizer_array() {
             call();
@@ -47,7 +51,6 @@ private:
         }
         void clear() {
             call();
-            m_tail = m_array;
         }
         void push(void (*func)(void* data), void* data)
         {
@@ -236,7 +239,7 @@ public:
     zone& operator=(const zone&) = delete;
 
 private:
-    void undo_allocate(size_t size);
+    void undo_allocate(void* ptr, size_t size);
 
     template <typename T>
     static void object_destruct(void* obj);
@@ -333,7 +336,8 @@ inline void zone::push_finalizer(void (*func)(void*), void* data)
 template <typename T>
 inline void zone::push_finalizer(msgpack::unique_ptr<T> obj)
 {
-    m_finalizer_array.push(&zone::object_delete<T>, obj.release());
+    m_finalizer_array.push(&zone::object_delete<T>, obj.get());
+    obj.release();
 }
 
 inline void zone::clear()
@@ -359,8 +363,13 @@ void zone::object_destruct(void* obj)
     static_cast<T*>(obj)->~T();
 }
 
-inline void zone::undo_allocate(size_t size)
+inline void zone::undo_allocate(void* ptr, size_t size)
 {
+    if(static_cast<char*>(ptr) + size != m_chunk_list.m_ptr) {
+        // The constructor of the object at ptr allocated from this zone too.
+        // That memory is still in use, so nothing can be given back.
+        return;
+    }
     m_chunk_list.m_ptr  -= size;
     m_chunk_list.m_free += size;
 }
@@ -370,19 +379,22 @@ template <typename T, typename... Args>
 T* zone::allocate(Args... args)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(args...);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(args...);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 inline std::size_t aligned_size(
