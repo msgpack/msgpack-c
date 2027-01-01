@@ -25,6 +25,11 @@
 #include "msgpack/adaptor/ext.hpp"
 #include "msgpack/adaptor/vector.hpp"
 #include "msgpack/adaptor/map.hpp"
+#include "msgpack/unpack_exception.hpp"
+
+#ifndef MSGPACK_VARIANT_DEPTH_LIMIT
+#define MSGPACK_VARIANT_DEPTH_LIMIT 256
+#endif
 
 
 #if defined(__GNUC__)
@@ -279,37 +284,68 @@ typedef basic_variant<
 
 namespace adaptor {
 
+namespace detail {
+
+template <typename STR, typename BIN, typename EXT>
+inline type::basic_variant<STR, BIN, EXT> variant_from_object(
+    msgpack::object const& o, std::size_t depth) {
+    if (depth > MSGPACK_VARIANT_DEPTH_LIMIT) {
+        throw msgpack::depth_size_overflow("depth size overflow");
+    }
+    switch(o.type) {
+    case type::NIL:
+        return o.as<msgpack::type::nil_t>();
+    case type::BOOLEAN:
+        return o.as<bool>();
+    case type::POSITIVE_INTEGER:
+        return o.as<uint64_t>();
+    case type::NEGATIVE_INTEGER:
+        return o.as<int64_t>();
+    case type::FLOAT32:
+    case type::FLOAT64:
+        return o.as<double>();
+    case type::STR:
+        return o.as<STR>();
+    case type::BIN:
+        return o.as<BIN>();
+    case type::EXT:
+        return o.as<EXT>();
+    case type::ARRAY: {
+        std::vector<type::basic_variant<STR, BIN, EXT> > v;
+        v.reserve(o.via.array.size);
+        msgpack::object* ptr = o.via.array.ptr;
+        msgpack::object* const pend = o.via.array.ptr + o.via.array.size;
+        for (; ptr != pend; ++ptr) {
+            v.push_back(variant_from_object<STR, BIN, EXT>(*ptr, depth + 1));
+        }
+        return v;
+    }
+    case type::MAP: {
+        std::multimap<type::basic_variant<STR, BIN, EXT>,
+                      type::basic_variant<STR, BIN, EXT> > v;
+        msgpack::object_kv* ptr = o.via.map.ptr;
+        msgpack::object_kv* const pend = o.via.map.ptr + o.via.map.size;
+        for (; ptr != pend; ++ptr) {
+            v.insert(std::make_pair(
+                variant_from_object<STR, BIN, EXT>(ptr->key, depth + 1),
+                variant_from_object<STR, BIN, EXT>(ptr->val, depth + 1)));
+        }
+        return v;
+    }
+    default:
+        break;
+    }
+    return type::basic_variant<STR, BIN, EXT>();
+}
+
+} // namespace detail
+
 #if !defined (MSGPACK_USE_CPP03)
 
 template <typename STR, typename BIN, typename EXT>
 struct as<type::basic_variant<STR, BIN, EXT> > {
     type::basic_variant<STR, BIN, EXT> operator()(msgpack::object const& o) const {
-        switch(o.type) {
-        case type::NIL:
-            return o.as<msgpack::type::nil_t>();
-        case type::BOOLEAN:
-            return o.as<bool>();
-        case type::POSITIVE_INTEGER:
-            return o.as<uint64_t>();
-        case type::NEGATIVE_INTEGER:
-            return o.as<int64_t>();
-        case type::FLOAT32:
-        case type::FLOAT64:
-            return o.as<double>();
-        case type::STR:
-            return o.as<STR>();
-        case type::BIN:
-            return o.as<BIN>();
-        case type::EXT:
-            return o.as<EXT>();
-        case type::ARRAY:
-            return o.as<std::vector<type::basic_variant<STR, BIN, EXT> > >();
-        case type::MAP:
-            return o.as<std::multimap<type::basic_variant<STR, BIN, EXT>, type::basic_variant<STR, BIN, EXT> > >();
-        default:
-            break;
-        }
-        return type::basic_variant<STR, BIN, EXT>();
+        return detail::variant_from_object<STR, BIN, EXT>(o, 0);
     }
 };
 
@@ -321,41 +357,7 @@ struct convert<type::basic_variant<STR, BIN, EXT> > {
     msgpack::object const& operator()(
         msgpack::object const& o,
         type::basic_variant<STR, BIN, EXT>& v) const {
-        switch(o.type) {
-        case type::NIL:
-            v = o.as<msgpack::type::nil_t>();
-            break;
-        case type::BOOLEAN:
-            v = o.as<bool>();
-            break;
-        case type::POSITIVE_INTEGER:
-            v = o.as<uint64_t>();
-            break;
-        case type::NEGATIVE_INTEGER:
-            v = o.as<int64_t>();
-            break;
-        case type::FLOAT32:
-        case type::FLOAT64:
-            v = o.as<double>();
-            break;
-        case type::STR:
-            v = o.as<STR>();
-            break;
-        case type::BIN:
-            v = o.as<BIN>();
-            break;
-        case type::EXT:
-            v = o.as<EXT>();
-            break;
-        case type::ARRAY:
-            v = o.as<std::vector<type::basic_variant<STR, BIN, EXT> > >();
-            break;
-        case type::MAP:
-            v = o.as<std::multimap<type::basic_variant<STR, BIN, EXT>, type::basic_variant<STR, BIN, EXT> > >();
-            break;
-        default:
-            break;
-        }
+        v = detail::variant_from_object<STR, BIN, EXT>(o, 0);
         return o;
     }
 };
