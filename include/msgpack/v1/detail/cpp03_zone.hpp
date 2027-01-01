@@ -38,8 +38,12 @@ class zone {
     struct finalizer_array {
         finalizer_array():m_tail(MSGPACK_NULLPTR), m_end(MSGPACK_NULLPTR), m_array(MSGPACK_NULLPTR) {}
         void call() {
-            finalizer* fin = m_tail;
-            for(; fin != m_array; --fin) (*(fin-1))();
+            // Remove each finalizer before it runs, so that it does not run again if it throws.
+            while(m_tail != m_array) {
+                --m_tail;
+                finalizer fin = *m_tail;
+                fin();
+            }
         }
         ~finalizer_array() {
             call();
@@ -47,7 +51,6 @@ class zone {
         }
         void clear() {
             call();
-            m_tail = m_array;
         }
         void push(void (*func)(void* data), void* data)
         {
@@ -233,7 +236,7 @@ public:
     /// @endcond
 
 private:
-    void undo_allocate(size_t size);
+    void undo_allocate(void* ptr, size_t size);
 
     template <typename T>
     static void object_destruct(void* obj);
@@ -333,7 +336,8 @@ inline void zone::push_finalizer(void (*func)(void*), void* data)
 template <typename T>
 inline void zone::push_finalizer(msgpack::unique_ptr<T> obj)
 {
-    m_finalizer_array.push(&zone::object_delete<T>, obj.release());
+    m_finalizer_array.push(&zone::object_delete<T>, obj.get());
+    obj.release();
 }
 
 inline void zone::clear()
@@ -370,8 +374,13 @@ void zone::object_delete(void* obj)
     delete static_cast<T*>(obj);
 }
 
-inline void zone::undo_allocate(size_t size)
+inline void zone::undo_allocate(void* ptr, size_t size)
 {
+    if(static_cast<char*>(ptr) + size != m_chunk_list.m_ptr) {
+        // The constructor of the object at ptr allocated from this zone too.
+        // That memory is still in use, so nothing can be given back.
+        return;
+    }
     m_chunk_list.m_ptr  -= size;
     m_chunk_list.m_free += size;
 }
@@ -388,304 +397,352 @@ template <typename T>
 T* zone::allocate()
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T();
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T();
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1>
 T* zone::allocate(A1 a1)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2>
 T* zone::allocate(A1 a1, A2 a2)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3>
 T* zone::allocate(A1 a1, A2 a2, A3 a3)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8, typename A9>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8, A9 a9)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8, typename A9, typename A10>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8, A9 a9, A10 a10)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8, typename A9, typename A10, typename A11>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8, A9 a9, A10 a10, A11 a11)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8, typename A9, typename A10, typename A11, typename A12>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8, A9 a9, A10 a10, A11 a11, A12 a12)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8, typename A9, typename A10, typename A11, typename A12, typename A13>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8, A9 a9, A10 a10, A11 a11, A12 a12, A13 a13)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8, typename A9, typename A10, typename A11, typename A12, typename A13, typename A14>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8, A9 a9, A10 a10, A11 a11, A12 a12, A13 a13, A14 a14)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 template <typename T, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6, typename A7, typename A8, typename A9, typename A10, typename A11, typename A12, typename A13, typename A14, typename A15>
 T* zone::allocate(A1 a1, A2 a2, A3 a3, A4 a4, A5 a5, A6 a6, A7 a7, A8 a8, A9 a9, A10 a10, A11 a11, A12 a12, A13 a13, A14 a14, A15 a15)
 {
     void* x = allocate_align(sizeof(T), MSGPACK_ZONE_ALIGNOF(T));
+    T* obj;
     try {
+        obj = new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15);
+    } catch (...) {
+        undo_allocate(x, sizeof(T));
+        throw;
+    }
+    try {
+        // The constructor can add finalizers, so add this one after it.
         m_finalizer_array.push(&zone::object_destruct<T>, x);
     } catch (...) {
-        undo_allocate(sizeof(T));
+        obj->~T();
+        undo_allocate(x, sizeof(T));
         throw;
     }
-    try {
-        return new (x) T(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15);
-    } catch (...) {
-        --m_finalizer_array.m_tail;
-        undo_allocate(sizeof(T));
-        throw;
-    }
+    return obj;
 }
 
 /// @endcond
