@@ -20,6 +20,7 @@
 #include "msgpack/adaptor/check_container_size.hpp"
 
 #include <string_view>
+#include <cstring>
 
 namespace msgpack {
 
@@ -71,7 +72,17 @@ struct object<std::string_view> {
 template <>
 struct object_with_zone<std::string_view> {
     void operator()(msgpack::object::with_zone& o, const std::string_view& v) const {
-        static_cast<msgpack::object&>(o) << v;
+        uint32_t size = checked_get_container_size(v.size());
+        o.type = msgpack::type::STR;
+        o.via.str.size = size;
+        if (size != 0) {
+            char* ptr = static_cast<char*>(o.zone.allocate_align(size, MSGPACK_ZONE_ALIGNOF(char)));
+            o.via.str.ptr = ptr;
+            std::memcpy(ptr, v.data(), size);
+        }
+        else {
+            o.via.str.ptr = MSGPACK_NULLPTR;
+        }
     }
 };
 
