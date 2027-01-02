@@ -49,7 +49,7 @@ public:
                 void* user_data = MSGPACK_NULLPTR,
                 unpack_limit const& limit = unpack_limit())
         :m_func(f), m_user_data(user_data), m_limit(limit),
-         m_objects_left(static_cast<std::size_t>(-1)) {}
+         m_input_bounded(false), m_objects_left(0) {}
     msgpack::zone const& zone() const { return *m_zone; }
     msgpack::zone& zone() { return *m_zone; }
     void set_zone(msgpack::zone& zone) { m_zone = &zone; }
@@ -62,12 +62,14 @@ public:
     // Tell that the whole input has `size` bytes. Every object takes at least
     // one byte, so containers that declare more elements in total than that
     // cannot be complete. They are refused before any storage is allocated.
-    // Without this call (e.g. in streaming) there is no bound.
+    // Without this call (e.g. in streaming) there is no bound, and nothing is counted.
     void set_input_size(std::size_t size) {
+        m_input_bounded = true;
         m_objects_left = size > 0 ? size - 1 : 0; // the root object takes one byte
     }
     // `per_element` is the number of objects in an element, 2 for a key-value pair.
     void consume_elements(uint32_t n, std::size_t per_element) {
+        if (!m_input_bounded) return;
         if (n > m_objects_left / per_element) throw msgpack::insufficient_bytes("insufficient bytes");
         m_objects_left -= n * per_element;
     }
@@ -78,6 +80,7 @@ private:
     unpack_reference_func m_func;
     void* m_user_data;
     unpack_limit m_limit;
+    bool m_input_bounded;
     std::size_t m_objects_left;
 };
 
