@@ -1050,3 +1050,23 @@ BOOST_AUTO_TEST_CASE(ext_ref_from_buf)
     BOOST_CHECK(obj.as<msgpack::type::ext>() == msgpack::type::ext(v));
     BOOST_CHECK(obj.as<msgpack::type::ext_ref>() == v);
 }
+
+BOOST_AUTO_TEST_CASE(ext_ref_max_size)
+{
+    // The payload is never read, so the buffer doesn't need to be 4GiB.
+    char const buf[] = { 1, 'a' };
+    msgpack::object obj;
+    obj.type = msgpack::type::EXT;
+    obj.via.ext.ptr = buf;
+    obj.via.ext.size = 0xffffffff;
+
+    if (sizeof(std::size_t) > 4) {
+        msgpack::type::ext_ref r = obj.as<msgpack::type::ext_ref>();
+        BOOST_CHECK_EQUAL(r.size(), 0xffffffff);
+        BOOST_CHECK_EQUAL(r.type(), 1);
+        BOOST_CHECK(r.data() == buf + 1);
+    }
+    else {
+        BOOST_CHECK_THROW(obj.as<msgpack::type::ext_ref>(), msgpack::container_size_overflow);
+    }
+}

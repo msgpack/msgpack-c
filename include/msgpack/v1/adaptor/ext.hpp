@@ -149,7 +149,7 @@ public:
     }
 
     bool operator== (const ext_ref& x) const {
-        return m_size == x.m_size && std::memcmp(m_ptr, x.m_ptr, m_size + 1) == 0;
+        return m_size == x.m_size && std::memcmp(m_ptr, x.m_ptr, static_cast<std::size_t>(m_size) + 1) == 0;
     }
 
     bool operator!= (const ext_ref& x) const {
@@ -159,13 +159,13 @@ public:
     bool operator< (const ext_ref& x) const {
         if (m_size < x.m_size) return true;
         if (m_size > x.m_size) return false;
-        return std::memcmp(m_ptr, x.m_ptr, m_size + 1) < 0;
+        return std::memcmp(m_ptr, x.m_ptr, static_cast<std::size_t>(m_size) + 1) < 0;
     }
 
     bool operator> (const ext_ref& x) const {
         if (m_size > x.m_size) return true;
         if (m_size < x.m_size) return false;
-        return std::memcmp(m_ptr, x.m_ptr, m_size + 1) > 0;
+        return std::memcmp(m_ptr, x.m_ptr, static_cast<std::size_t>(m_size) + 1) > 0;
     }
 
 private:
@@ -176,12 +176,13 @@ private:
 
     const char* m_ptr;
     uint32_t m_size;
+    friend struct adaptor::convert<msgpack::type::ext_ref>;
     friend struct adaptor::object<msgpack::type::ext_ref>;
 };
 
 inline ext::ext(ext_ref const& x) {
     // size limit has already been checked at ext_ref's constructor
-    m_data.reserve(x.size() + 1);
+    m_data.reserve(static_cast<std::size_t>(x.size()) + 1);
 
     m_data.push_back(static_cast<char>(x.type()));
     m_data.insert(m_data.end(), x.data(), x.data() + x.size());
@@ -195,7 +196,11 @@ template <>
 struct convert<msgpack::type::ext_ref> {
     msgpack::object const& operator()(msgpack::object const& o, msgpack::type::ext_ref& v) const {
         if(o.type != msgpack::type::EXT) { throw msgpack::type_error(); }
-        v = msgpack::type::ext_ref(o.via.ext.ptr, o.via.ext.size + 1);
+        // ext_ref's constructor takes the size including the type byte as uint32_t,
+        // which can't express an ext of 0xffffffff bytes. Set the members directly.
+        msgpack::detail::check_container_size_for_ext<sizeof(std::size_t)>(o.via.ext.size);
+        v.m_ptr = o.via.ext.ptr;
+        v.m_size = o.via.ext.size;
         return o;
     }
 };
