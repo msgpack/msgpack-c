@@ -937,4 +937,42 @@ BOOST_AUTO_TEST_CASE(object_with_zone_variant_ref_map)
     BOOST_CHECK(val1 == val2);
 }
 
+
+BOOST_AUTO_TEST_CASE(variant_depth_limit)
+{
+    // At the limit: MSGPACK_VARIANT_DEPTH_LIMIT nested arrays convert fine.
+    {
+        std::string buf(MSGPACK_VARIANT_DEPTH_LIMIT, '\x91');
+        buf.push_back('\xc0');
+        msgpack::object_handle oh = msgpack::unpack(buf.data(), buf.size());
+        BOOST_CHECK_NO_THROW(oh.get().as<msgpack::type::variant>());
+        msgpack::type::variant v;
+        BOOST_CHECK_NO_THROW(oh.get().convert(v));
+    }
+    // One past the limit, and far past it: depth_size_overflow, no crash.
+    const std::size_t depths[] = {MSGPACK_VARIANT_DEPTH_LIMIT + 1, 20000};
+    for (std::size_t i = 0; i < sizeof(depths) / sizeof(depths[0]); ++i) {
+        std::string buf(depths[i], '\x91');
+        buf.push_back('\xc0');
+        msgpack::object_handle oh = msgpack::unpack(buf.data(), buf.size());
+        BOOST_CHECK_THROW(oh.get().as<msgpack::type::variant>(),
+                          msgpack::depth_size_overflow);
+        BOOST_CHECK_THROW(oh.get().as<msgpack::type::variant_ref>(),
+                          msgpack::depth_size_overflow);
+        msgpack::type::variant v;
+        BOOST_CHECK_THROW(oh.get().convert(v), msgpack::depth_size_overflow);
+    }
+    // Nested maps are bounded too (0x81 = fixmap with 1 pair, key nil).
+    {
+        std::string buf;
+        for (int i = 0; i < MSGPACK_VARIANT_DEPTH_LIMIT + 1; ++i) {
+            buf += "\x81\xc0";
+        }
+        buf.push_back('\xc0');
+        msgpack::object_handle oh = msgpack::unpack(buf.data(), buf.size());
+        BOOST_CHECK_THROW(oh.get().as<msgpack::type::variant>(),
+                          msgpack::depth_size_overflow);
+    }
+}
+
 #endif // defined(MSGPACK_NO_BOOST)

@@ -157,3 +157,13 @@ int main() {
         obj.convert(rvec);
 }
 ```
+
+## Untrusted input and nesting depth
+
+The default `unpack_limit` does not bound nesting depth. Building a
+`msgpack::object` is iterative, but converting it to
+`msgpack::type::variant` / `variant_ref` recurses per nesting level, so
+that conversion throws `msgpack::depth_size_overflow` past
+`MSGPACK_VARIANT_DEPTH_LIMIT` (default 256, compile-time macro). When
+unpacking untrusted input, also pass an explicit `unpack_limit` with a
+finite depth appropriate for your data.
