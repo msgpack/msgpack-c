@@ -174,6 +174,20 @@ BOOST_AUTO_TEST_CASE(simple_array_size_greater_than)
     BOOST_CHECK_EQUAL(val1[1], val2[1]);
 }
 
+BOOST_AUTO_TEST_CASE(simple_array_size_greater_than_as)
+{
+    array<int, 2> val1 { {1 , 2} };
+    msgpack::sbuffer sbuf;
+    msgpack::pack(sbuf, val1);
+    msgpack::object_handle oh =
+        msgpack::unpack(sbuf.data(), sbuf.size());
+    BOOST_CHECK_EQUAL(oh.get().type, msgpack::type::ARRAY);
+    array<int, 3> val2 = oh.get().as<array<int, 3> >();
+    BOOST_CHECK_EQUAL(val1[0], val2[0]);
+    BOOST_CHECK_EQUAL(val1[1], val2[1]);
+    BOOST_CHECK_EQUAL(0, val2[2]);
+}
+
 BOOST_AUTO_TEST_CASE(simple_buffer_array_char)
 {
     for (unsigned int k = 0; k < kLoop; k++) {
