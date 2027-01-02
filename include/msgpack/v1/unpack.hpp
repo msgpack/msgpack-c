@@ -48,7 +48,8 @@ public:
     unpack_user(unpack_reference_func f = MSGPACK_NULLPTR,
                 void* user_data = MSGPACK_NULLPTR,
                 unpack_limit const& limit = unpack_limit())
-        :m_func(f), m_user_data(user_data), m_limit(limit) {}
+        :m_func(f), m_user_data(user_data), m_limit(limit),
+         m_input_bounded(false), m_objects_left(0) {}
     msgpack::zone const& zone() const { return *m_zone; }
     msgpack::zone& zone() { return *m_zone; }
     void set_zone(msgpack::zone& zone) { m_zone = &zone; }
@@ -58,6 +59,20 @@ public:
     void* user_data() const { return m_user_data; }
     unpack_limit const& limit() const { return m_limit; }
     unpack_limit& limit() { return m_limit; }
+    // Tell that the whole input has `size` bytes. Every object takes at least
+    // one byte, so containers that declare more elements in total than that
+    // cannot be complete. They are refused before any storage is allocated.
+    // Without this call (e.g. in streaming) there is no bound, and nothing is counted.
+    void set_input_size(std::size_t size) {
+        m_input_bounded = true;
+        m_objects_left = size > 0 ? size - 1 : 0; // the root object takes one byte
+    }
+    // `per_element` is the number of objects in an element, 2 for a key-value pair.
+    void consume_elements(uint32_t n, std::size_t per_element) {
+        if (!m_input_bounded) return;
+        if (n > m_objects_left / per_element) throw msgpack::insufficient_bytes("insufficient bytes");
+        m_objects_left -= n * per_element;
+    }
 
 private:
     msgpack::zone* m_zone;
@@ -65,6 +80,8 @@ private:
     unpack_reference_func m_func;
     void* m_user_data;
     unpack_limit m_limit;
+    bool m_input_bounded;
+    std::size_t m_objects_left;
 };
 
 inline void unpack_uint8(uint8_t d, msgpack::object& o)
@@ -113,6 +130,7 @@ inline void unpack_false(msgpack::object& o)
 struct unpack_array {
     void operator()(unpack_user& u, uint32_t n, msgpack::object& o) const {
         if (n > u.limit().array()) throw msgpack::array_size_overflow("array size overflow");
+        u.consume_elements(n, 1);
         o.type = msgpack::type::ARRAY;
         o.via.array.size = 0;
 
@@ -139,6 +157,7 @@ inline void unpack_array_item(msgpack::object& c, msgpack::object const& o)
 struct unpack_map {
     void operator()(unpack_user& u, uint32_t n, msgpack::object& o) const {
         if (n > u.limit().map()) throw msgpack::map_size_overflow("map size overflow");
+        u.consume_elements(n, 2);
         o.type = msgpack::type::MAP;
         o.via.map.size = 0;
 
@@ -1375,6 +1394,7 @@ unpack_imp(const char* data, std::size_t len, std::size_t& off,
 
     ctx.user().set_zone(result_zone);
     ctx.user().set_referenced(false);
+    ctx.user().set_input_size(len - noff);
     referenced = false;
 
     int e = ctx.execute(data, len, noff);

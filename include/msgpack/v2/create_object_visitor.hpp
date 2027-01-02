@@ -27,7 +27,8 @@ namespace detail {
 class create_object_visitor : public msgpack::v2::null_visitor {
 public:
     create_object_visitor(unpack_reference_func f, void* user_data, unpack_limit const& limit)
-        :m_func(f), m_user_data(user_data), m_limit(limit) {
+        :m_func(f), m_user_data(user_data), m_limit(limit),
+         m_input_bounded(false), m_objects_left(0), m_truncated(false) {
         m_stack.reserve(MSGPACK_EMBED_STACK_SIZE);
         m_stack.push_back(&m_obj);
     }
@@ -39,7 +40,10 @@ public:
          m_limit(std::move(other.m_limit)),
          m_stack(std::move(other.m_stack)),
          m_zone(other.m_zone),
-         m_referenced(other.m_referenced) {
+         m_referenced(other.m_referenced),
+         m_input_bounded(other.m_input_bounded),
+         m_objects_left(other.m_objects_left),
+         m_truncated(other.m_truncated) {
         other.m_zone = MSGPACK_NULLPTR;
         m_stack[0] = &m_obj;
     }
@@ -66,6 +70,17 @@ public:
     void set_zone(msgpack::zone& zone) { m_zone = &zone; }
     bool referenced() const { return m_referenced; }
     void set_referenced(bool referenced) { m_referenced = referenced; }
+    // Tell the visitor that the whole input has `size` bytes. Every object takes
+    // at least one byte, so containers that declare more elements in total than
+    // that cannot be complete. They are refused before any storage is allocated.
+    // Without this call (e.g. in streaming) there is no bound, and nothing is counted.
+    void set_input_size(std::size_t size) {
+        m_input_bounded = true;
+        m_objects_left = size > 0 ? size - 1 : 0; // the root object takes one byte
+    }
+    // True if the visitor stopped the parser because the input is too short for
+    // the declared number of elements.
+    bool truncated() const { return m_truncated; }
     // visit functions
     bool visit_nil() {
         msgpack::object* obj = m_stack.back();
@@ -183,6 +198,7 @@ public:
     bool start_array(uint32_t num_elements) {
         if (num_elements > m_limit.array()) throw msgpack::array_size_overflow("array size overflow");
         if (m_stack.size() > m_limit.depth()) throw msgpack::depth_size_overflow("depth size overflow");
+        if (!consume_objects(num_elements, 1)) return false;
         msgpack::object* obj = m_stack.back();
         obj->type = msgpack::type::ARRAY;
         obj->via.array.size = num_elements;
@@ -217,6 +233,7 @@ public:
     bool start_map(uint32_t num_kv_pairs) {
         if (num_kv_pairs > m_limit.map()) throw msgpack::map_size_overflow("map size overflow");
         if (m_stack.size() > m_limit.depth()) throw msgpack::depth_size_overflow("depth size overflow");
+        if (!consume_objects(num_kv_pairs, 2)) return false;
         msgpack::object* obj = m_stack.back();
         obj->type = msgpack::type::MAP;
         obj->via.map.size = num_kv_pairs;
@@ -261,6 +278,16 @@ public:
         throw msgpack::insufficient_bytes("insufficient bytes");
     }
 private:
+    // `per_element` is the number of objects in an element, 2 for a key-value pair.
+    bool consume_objects(uint32_t n, std::size_t per_element) {
+        if (!m_input_bounded) return true;
+        if (n > m_objects_left / per_element) {
+            m_truncated = true;
+            return false;
+        }
+        m_objects_left -= n * per_element;
+        return true;
+    }
 public:
     unpack_reference_func m_func;
     void* m_user_data;
@@ -269,6 +296,9 @@ public:
     std::vector<msgpack::object*> m_stack;
     msgpack::zone* m_zone;
     bool m_referenced;
+    bool m_input_bounded;
+    std::size_t m_objects_left;
+    bool m_truncated;
 };
 
 } // detail

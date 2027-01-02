@@ -349,7 +349,9 @@ unpack_imp(const char* data, std::size_t len, std::size_t& off,
     v.set_zone(result_zone);
     referenced = false;
     v.set_referenced(referenced);
+    if (len > off) v.set_input_size(len - off);
     parse_return ret = parse_imp(data, len, off, v);
+    if (v.truncated()) throw msgpack::insufficient_bytes("insufficient bytes");
     referenced = v.referenced();
     result = v.data();
     return ret;
