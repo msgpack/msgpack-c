@@ -1126,7 +1126,7 @@ inline bool object::convert_if_not_nil(T& v) const
 template <typename T>
 inline T object::as() const
 {
-    T v;
+    T v = T();
     convert(v);
     return v;
 }
@@ -1140,7 +1140,7 @@ inline typename std::enable_if<msgpack::has_as<T>::value, T>::type object::as() 
 
 template <typename T>
 inline typename std::enable_if<!msgpack::has_as<T>::value, T>::type object::as() const {
-    T v;
+    T v{};
     convert(v);
     return v;
 }
